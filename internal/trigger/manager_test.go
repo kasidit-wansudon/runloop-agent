@@ -1,6 +1,7 @@
 package trigger
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -47,7 +48,7 @@ func TestCronFiresUntilUnregistered(t *testing.T) {
 	defer m.Stop()
 	fired := make(chan string, 10)
 	c := Config{Type: Cron, Cron: "@every 1s", Input: "work"}
-	if err := m.Register("a", []Config{c}, func(_ Config, in string) { fired <- in }); err != nil {
+	if err := m.Register("a", []Config{c}, func(_ Config, in string) error { fired <- in; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -67,8 +68,15 @@ func TestCronFiresUntilUnregistered(t *testing.T) {
 func TestFire(t *testing.T) {
 	m := NewManager()
 	var got []string
+	full := false
 	listen := func(owner string, c Config) {
-		if err := m.Register(owner, []Config{c}, func(_ Config, in string) { got = append(got, owner+":"+in) }); err != nil {
+		if err := m.Register(owner, []Config{c}, func(_ Config, in string) error {
+			if full && owner == "b" {
+				return errors.New("full")
+			}
+			got = append(got, owner+":"+in)
+			return nil
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -76,16 +84,23 @@ func TestFire(t *testing.T) {
 	listen("b", Config{Type: Webhook, Path: "push", Input: "Look at this: {{payload}}"})
 	listen("c", Config{Type: Event, Event: "push"})
 
-	if n := m.Fire(Webhook, "push", "data"); n != 2 || strings.Join(got, "|") != "a:data|b:Look at this: data" {
-		t.Errorf("%d agents, %v", n, got)
+	if f := m.Fire(Webhook, "push", "data"); f != (Fired{Started: 2}) || strings.Join(got, "|") != "a:data|b:Look at this: data" {
+		t.Errorf("%+v, %v", f, got)
 	}
+	full = true
+	if f := m.Fire(Webhook, "push", "data"); f.Started != 1 || f.Refused != 1 || f.Err == nil {
+		t.Errorf("one of two agents cannot start: %+v", f)
+	}
+	full = false
 	m.Unregister("a")
 	got = nil
-	if n := m.Fire(Webhook, "push", "data"); n != 1 {
-		t.Errorf("%d agents after one was removed, %v", n, got)
+	if f := m.Fire(Webhook, "push", "data"); f.Started != 1 {
+		t.Errorf("%+v after one was removed, %v", f, got)
 	}
-	if n := m.Fire(Event, "other", "data") + m.Fire(Event, "", "data"); n != 0 {
-		t.Errorf("%d agents for unknown events", n)
+	for _, name := range []string{"other", ""} {
+		if f := m.Fire(Event, name, "data"); f != (Fired{}) {
+			t.Errorf("unknown event %q: %+v", name, f)
+		}
 	}
 	got = nil
 	m.Fire(Event, "push", strings.Repeat("x", 2*maxPayload))
@@ -96,8 +111,8 @@ func TestFire(t *testing.T) {
 
 func TestRegisterAllOrNone(t *testing.T) {
 	m := NewManager()
-	err := m.Register("a", []Config{{Type: Event, Event: "x"}, {Type: Cron, Cron: "bad", Input: "x"}}, func(Config, string) {})
-	if err == nil || m.Fire(Event, "x", "") != 0 {
+	err := m.Register("a", []Config{{Type: Event, Event: "x"}, {Type: Cron, Cron: "bad", Input: "x"}}, func(Config, string) error { return nil })
+	if err == nil || m.Fire(Event, "x", "") != (Fired{}) {
 		t.Errorf("error %v, but the first trigger is active", err)
 	}
 }

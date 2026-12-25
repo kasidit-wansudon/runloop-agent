@@ -30,9 +30,15 @@ type fixture struct {
 
 func start(t *testing.T, token, secret string) *fixture {
 	t.Helper()
+	return startWith(t, token, secret, agent.Options{})
+}
+
+func startWith(t *testing.T, token, secret string, o agent.Options) *fixture {
+	t.Helper()
 	tools := connector.Builtin(connector.Config{Workspace: t.TempDir()})
 	numbers := metrics.New()
-	engine, err := agent.NewEngine(agent.Options{Tools: tools, Metrics: numbers, Log: zerolog.Nop()})
+	o.Tools, o.Metrics, o.Log = tools, numbers, zerolog.Nop()
+	engine, err := agent.NewEngine(o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,6 +181,37 @@ func TestEvent(t *testing.T) {
 	if run := f.engine.ListRuns("clock", 0)[0]; run.Input != "v2" || run.Trigger != "event deploy" {
 		t.Errorf("run = %+v", run)
 	}
+}
+
+// Every 202 stands for a run, otherwise the sender believes that a lost
+// webhook has arrived.
+func TestFullQueueIsReported(t *testing.T) {
+	f := startWith(t, "", "", agent.Options{MaxConcurrent: 1, MaxQueued: 1, MaxWaiting: 1})
+	f.want(201, f.do("POST", "/api/v1/agents", clock))
+	f.want(201, f.do("POST", "/api/v1/agents", `{"id":"writer","tools":["write_file"],"triggers":[{"type":"webhook","path":"write"},{"type":"event","event":"write"},{"type":"event","event":"deploy"}],
+		"script":[{"calls":[{"tool":"write_file","input":{"path":"a","content":"x"}}]},{"say":"done"}]}`))
+	f.want(202, f.do("POST", "/webhooks/write", "go"))
+	for end := time.Now().Add(5 * time.Second); f.engine.ListRuns("writer", 0)[0].Status != agent.StatusWaiting; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the run does not ask")
+		}
+	}
+	for _, path := range []string{"/webhooks/write", "/api/v1/events/write"} {
+		if body := f.want(429, f.do("POST", path, `{"payload":"go"}`)).Body.String(); !strings.Contains(body, "need an approval first") {
+			t.Errorf("%s: %s", path, body)
+		}
+	}
+	// The other agent with this event can start.
+	if body := f.want(202, f.do("POST", "/api/v1/events/deploy", `{"payload":"go"}`)).Body.String(); !strings.Contains(body, `"agents":1`) || !strings.Contains(body, `"refused":1`) {
+		t.Errorf("body = %s", body)
+	}
+	if n := len(f.engine.ListRuns("", 0)); n != 2 {
+		t.Errorf("%d runs for two accepted requests", n)
+	}
+	if err := f.engine.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	f.want(503, f.do("POST", "/webhooks/push", "go"))
 }
 
 func TestStream(t *testing.T) {

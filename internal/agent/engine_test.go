@@ -284,7 +284,7 @@ func TestDeleteAgent(t *testing.T) {
 	hook := []trigger.Config{{Type: trigger.Webhook, Path: "x"}}
 	create(t, e, Definition{ID: "a", Triggers: hook})
 	create(t, e, Definition{ID: "file", FromFile: true})
-	if e.Fire(trigger.Webhook, "x", "go") != 1 {
+	if e.Fire(trigger.Webhook, "x", "go").Started != 1 {
 		t.Fatal("the trigger of a new agent does not work")
 	}
 	run := e.ListRuns("a", 0)[0]
@@ -297,7 +297,7 @@ func TestDeleteAgent(t *testing.T) {
 	if got := wait(t, e, run.ID); got.Status != StatusCancelled {
 		t.Errorf("the run of a deleted agent is %s", got.Status)
 	}
-	if e.Fire(trigger.Webhook, "x", "go") != 0 {
+	if e.Fire(trigger.Webhook, "x", "go").Started != 0 {
 		t.Error("the trigger of a deleted agent still works")
 	}
 	if err := e.DeleteAgent("file"); !errors.Is(err, ErrFromFile) {
@@ -312,8 +312,8 @@ func TestScheduleDoesNotPileUp(t *testing.T) {
 	e := newEngine(t, Options{Model: blocked(nil)})
 	create(t, e, Definition{ID: "a"})
 	cron := trigger.Config{Type: trigger.Cron, Cron: "* * * * *"}
-	e.fired("a", cron, "go")
-	e.fired("a", cron, "go")
+	_ = e.fired("a", cron, "go")
+	_ = e.fired("a", cron, "go")
 	if n := len(e.ListRuns("a", 0)); n != 1 {
 		t.Errorf("%d runs at the same time", n)
 	}
@@ -350,7 +350,7 @@ func TestRestart(t *testing.T) {
 	if _, err := second.GetAgent("file"); !errors.Is(err, ErrNotFound) {
 		t.Error("an agent from a file was saved, a deleted file would come back")
 	}
-	if second.Fire(trigger.Event, "x", "go") != 1 {
+	if second.Fire(trigger.Event, "x", "go").Started != 1 {
 		t.Error("the trigger is gone after the restart")
 	}
 }

@@ -322,8 +322,21 @@ func (s *server) fireEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := chi.URLParam(r, "name")
-	n := s.Engine.Fire(trigger.Event, name, orDefault(body.Payload, "The event "+name+" happened."))
-	s.reply(w, http.StatusAccepted, map[string]int{"agents": n})
+	s.fired(w, s.Engine.Fire(trigger.Event, name, orDefault(body.Payload, "The event "+name+" happened.")))
+}
+
+// fired answers a webhook or an event. The sender hears of an error only when
+// no run was started: sending again would start the others a second time.
+func (s *server) fired(w http.ResponseWriter, f trigger.Fired) {
+	if f.Started == 0 && f.Err != nil {
+		s.failWith(w, f.Err)
+		return
+	}
+	answer := map[string]any{"agents": f.Started}
+	if f.Err != nil {
+		answer["refused"], answer["error"] = f.Refused, f.Err.Error()
+	}
+	s.reply(w, http.StatusAccepted, answer)
 }
 
 // webhook starts agents for a POST from another system. The sender proves
@@ -349,12 +362,12 @@ func (s *server) webhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := chi.URLParam(r, "path")
-	n := s.Engine.Fire(trigger.Webhook, path, orDefault(string(body), "The webhook "+path+" was called."))
-	if n == 0 {
+	f := s.Engine.Fire(trigger.Webhook, path, orDefault(string(body), "The webhook "+path+" was called."))
+	if f.Started+f.Refused == 0 {
 		s.fail(w, http.StatusNotFound, "no agent listens to this webhook")
 		return
 	}
-	s.reply(w, http.StatusAccepted, map[string]int{"agents": n})
+	s.fired(w, f)
 }
 
 // stream sends all events as server-sent events.

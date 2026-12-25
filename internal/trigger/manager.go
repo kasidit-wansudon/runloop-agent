@@ -104,8 +104,8 @@ func (c Config) render(payload string) string {
 	return strings.ReplaceAll(c.Input, payloadMark, payload)
 }
 
-// Handler starts a run.
-type Handler func(source Config, input string)
+// Handler starts a run. The error says why no run was started.
+type Handler func(source Config, input string) error
 
 type listener struct {
 	owner   string
@@ -153,7 +153,7 @@ func (m *Manager) Register(owner string, configs []Config, handler Handler) erro
 			continue
 		}
 		c := c
-		id := m.cron.Schedule(schedules[i], cron.FuncJob(func() { handler(c, c.Input) }))
+		id := m.cron.Schedule(schedules[i], cron.FuncJob(func() { _ = handler(c, c.Input) }))
 		m.jobs[owner] = append(m.jobs[owner], id)
 	}
 	return nil
@@ -176,9 +176,15 @@ func (m *Manager) Unregister(owner string) {
 	m.listeners = kept
 }
 
-// Fire starts everything that listens to this webhook path or event name and
-// returns how many agents that were.
-func (m *Manager) Fire(kind Type, name, payload string) int {
+// Fired is what became of a webhook or event.
+type Fired struct {
+	Started int   // agents that have a new run
+	Refused int   // agents that listen, but could not start
+	Err     error // why the first of them was refused
+}
+
+// Fire starts everything that listens to this webhook path or event name.
+func (m *Manager) Fire(kind Type, name, payload string) Fired {
 	m.mu.RLock()
 	var hit []listener
 	for _, l := range m.listeners {
@@ -187,8 +193,16 @@ func (m *Manager) Fire(kind Type, name, payload string) int {
 		}
 	}
 	m.mu.RUnlock()
+	var f Fired
 	for _, l := range hit {
-		l.handler(l.config, l.config.render(payload))
+		if err := l.handler(l.config, l.config.render(payload)); err != nil {
+			f.Refused++
+			if f.Err == nil {
+				f.Err = err
+			}
+			continue
+		}
+		f.Started++
 	}
-	return len(hit)
+	return f
 }

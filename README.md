@@ -114,6 +114,12 @@ Send `Authorization: Bearer <API_TOKEN>` if a token is set, and
 | `GET /api/v1/stream` | server-sent events for every change |
 | `GET /api/v1/connectors`, `GET /metrics`, `GET /health` | tools, Prometheus, liveness |
 
+Four runs work at once (`serve --concurrent`) and 100 more can wait for their
+turn; of one agent, 100 can wait for an approval. After that a new run,
+webhook or event gets status 429 and has to be sent again. When only some of
+the agents that listen could start, the answer is 202 with the numbers of
+`agents` that started and that were `refused`.
+
 Agents made with the API and the last 500 runs are JSON files in `DATA_DIR`,
 readable only for the user of the server. They contain everything the tools
 returned.

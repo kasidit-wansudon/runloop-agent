@@ -216,7 +216,7 @@ func (e *Engine) add(d Definition, save bool) error {
 		}
 	}
 	id := d.ID
-	err := e.triggers.Register(id, d.Triggers, func(source trigger.Config, input string) { e.fired(id, source, input) })
+	err := e.triggers.Register(id, d.Triggers, func(source trigger.Config, input string) error { return e.fired(id, source, input) })
 	if err != nil {
 		return err
 	}
@@ -225,15 +225,17 @@ func (e *Engine) add(d Definition, save bool) error {
 }
 
 // fired starts a run for a trigger.
-func (e *Engine) fired(agentID string, source trigger.Config, input string) {
+func (e *Engine) fired(agentID string, source trigger.Config, input string) error {
 	log := e.opts.Log.With().Str("agent", agentID).Stringer("trigger", source).Logger()
 	if source.Type == trigger.Cron && e.busy(agentID) {
 		log.Warn().Msg("schedule skipped, the run before is not finished")
-		return
+		return nil
 	}
-	if _, err := e.Dispatch(agentID, input, source.String()); err != nil {
+	_, err := e.Dispatch(agentID, input, source.String())
+	if err != nil {
 		log.Error().Err(err).Msg("trigger could not start a run")
 	}
+	return err
 }
 
 func (e *Engine) busy(agentID string) bool {
@@ -302,7 +304,7 @@ func (e *Engine) DeleteAgent(id string) error {
 }
 
 // Fire starts every agent that listens to this webhook or event.
-func (e *Engine) Fire(kind trigger.Type, name, payload string) int {
+func (e *Engine) Fire(kind trigger.Type, name, payload string) trigger.Fired {
 	return e.triggers.Fire(kind, name, payload)
 }
 
