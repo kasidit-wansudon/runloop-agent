@@ -206,6 +206,43 @@ func TestSlowToolIsOnlyAnErrorForTheModel(t *testing.T) {
 	}
 }
 
+func TestToolThatIgnoresItsContext(t *testing.T) {
+	open := make(chan struct{})
+	defer close(open)
+	started := make(chan struct{}, 2)
+	deaf := connector.NewRegistry(&tool{id: "deaf", run: func(context.Context, map[string]any) (string, error) {
+		started <- struct{}{}
+		<-open
+		return "too late", nil
+	}})
+	model := script(ask("deaf", "x"), llm.ScriptedTurn{Say: "{{last_result}}"})
+	// within fails instead of hanging for ever.
+	within := func(ctx context.Context, limits Limits) Result {
+		t.Helper()
+		ended := make(chan Result, 1)
+		go func() {
+			ended <- Run(ctx, model, deaf, Params{Input: "go", Tools: []string{"deaf"}, Limits: limits})
+		}()
+		select {
+		case r := <-ended:
+			return r
+		case <-time.After(5 * time.Second):
+			t.Fatal("the run hangs in the tool")
+			return Result{}
+		}
+	}
+
+	r := within(context.Background(), Limits{ToolTimeout: 20 * time.Millisecond})
+	wantStop(t, r, StopAnswer)
+	if !strings.Contains(r.Output, "did not finish in time") || !strings.Contains(r.Output, "may still be working") {
+		t.Errorf("the model was told %q", r.Output)
+	}
+	<-started
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { <-started; cancel() }()
+	wantStop(t, within(ctx, Limits{}), StopCancelled)
+}
+
 func TestWaitingForApprovalCostsNoTime(t *testing.T) {
 	send := &tool{id: "send", effect: true}
 	r := Run(context.Background(), script(ask("send", "x"), llm.ScriptedTurn{Say: "done"}), connector.NewRegistry(send), Params{

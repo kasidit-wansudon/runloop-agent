@@ -316,8 +316,13 @@ func (r *run) call(ctx context.Context, tc llm.ToolCall) (Call, error) {
 		}
 	}
 
+	canonical, err := json.Marshal(input) // sorts the keys
+	if err != nil {
+		return failed(tc, err.Error()), nil
+	}
+
 	start := time.Now()
-	output, err := r.execute(ctx, tool, input)
+	output, err := r.execute(ctx, tool, input) // from now on the input belongs to the tool
 	call := Call{Tool: tc.Name, Input: rawInput(tc), Output: cut(output, r.limits.MaxOutput), DurationMS: time.Since(start).Milliseconds()}
 	if err != nil {
 		call.Output, call.Failed = cut(err.Error(), r.limits.MaxOutput), true
@@ -329,10 +334,6 @@ func (r *run) call(ctx context.Context, tc llm.ToolCall) (Call, error) {
 		return call, stop
 	}
 
-	canonical, err := json.Marshal(input) // sorts the keys
-	if err != nil {
-		return call, err
-	}
 	key := tc.Name + string(canonical)
 	same := r.seen[key]
 	if same.output != call.Output {
@@ -356,23 +357,48 @@ func (r *run) ask(ctx context.Context, tc llm.ToolCall) (bool, error) {
 	return r.Approve(ctx, Approval{Tool: tc.Name, Input: rawInput(tc)})
 }
 
-func (r *run) execute(ctx context.Context, tool connector.Connector, input map[string]any) (out string, err error) {
+// toolGrace is the time a tool gets to notice that its context has ended, so
+// that its own result is recorded.
+const toolGrace = 500 * time.Millisecond
+
+// execute runs the tool in its own goroutine. A tool that ignores its context
+// is left behind; it must not hold the run, its slot and the server.
+func (r *run) execute(ctx context.Context, tool connector.Connector, input map[string]any) (string, error) {
 	end := time.Now().Add(r.limits.ToolTimeout)
 	if r.deadline.Before(end) {
 		end = r.deadline
 	}
 	ctx, cancel := context.WithDeadline(ctx, end)
 	defer cancel()
-	defer func() {
-		if p := recover(); p != nil {
-			err = fmt.Errorf("the tool crashed: %v", p)
-		}
-	}()
-	out, err = tool.Execute(ctx, input)
-	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		err = fmt.Errorf("the tool did not finish in time: %w", err)
+	type result struct {
+		out string
+		err error
 	}
-	return out, err
+	done := make(chan result, 1)
+	go func() {
+		var res result
+		defer func() {
+			if p := recover(); p != nil {
+				res = result{err: fmt.Errorf("the tool crashed: %v", p)}
+			}
+			done <- res
+		}()
+		res.out, res.err = tool.Execute(ctx, input)
+	}()
+	var res result
+	select {
+	case res = <-done:
+	case <-ctx.Done():
+		select {
+		case res = <-done:
+		case <-time.After(toolGrace):
+			res.err = errors.New("it does not react and may still be working")
+		}
+	}
+	if res.err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		res.err = fmt.Errorf("the tool did not finish in time: %w", res.err)
+	}
+	return res.out, res.err
 }
 
 func failed(tc llm.ToolCall, reason string) Call {

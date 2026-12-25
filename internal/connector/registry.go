@@ -20,6 +20,10 @@ type Connector interface {
 	SideEffect(input map[string]any) bool
 	// Ready returns an error when the tool lacks configuration.
 	Ready() error
+	// Execute does the work and returns the text for the model. It must end
+	// when ctx ends: that is the time limit of the call and the way to cancel
+	// it. The loop does not wait for a tool that goes on, but cannot stop it.
+	// Several runs can call it at the same time.
 	Execute(ctx context.Context, input map[string]any) (string, error)
 }
 

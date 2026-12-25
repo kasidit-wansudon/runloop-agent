@@ -75,7 +75,10 @@ limits: { max_steps: 12, max_tokens: 60000, timeout_seconds: 300, tool_timeout_s
 | `send_webhook` | POST JSON, signed with `WEBHOOK_SECRET` | |
 
 There is no shell tool, on purpose. A new tool is one type with six methods,
-see `Connector` in [internal/connector/registry.go](internal/connector/registry.go).
+see `Connector` in [internal/connector/registry.go](internal/connector/registry.go),
+and gets its place in `Builtin` in the same file. Its `Execute` has to end when
+its context ends; a tool that does not is given up after the time limit, but
+nobody can stop what it still does.
 
 ## What keeps an agent in check
 
