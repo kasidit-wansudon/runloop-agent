@@ -84,8 +84,9 @@ nobody can stop what it still does.
 ## What keeps an agent in check
 
 - **Limits:** steps, tokens, time for the run and for each tool, size of tool
-  results. Waiting for an approval does not count as time. A run also ends when the same call returns the same result three
-  times. Such a run is `stopped`, never `completed`.
+  results. Waiting for an approval does not count as time. A run also ends when
+  the same call returns the same result three times. Such a run is `stopped`,
+  never `completed`.
 - **Approval:** a call that changes something (writing, posting, any HTTP
   method except GET and HEAD) waits for a person unless the tool is in
   `auto_approve`. After 24 hours without an answer it counts as refused.
@@ -119,10 +120,10 @@ Send `Authorization: Bearer <API_TOKEN>` if a token is set, and
 | `GET /api/v1/connectors`, `GET /metrics`, `GET /health` | tools, Prometheus, liveness |
 
 Four runs work at once (`serve --concurrent`) and 100 more can wait for their
-turn; of one agent, about 100 can wait for an approval. After that a new run,
-webhook or event gets status 429 and has to be sent again. When only some of
-the agents that listen could start, the answer is 202 with the numbers of
-`agents` that started and that were `refused`.
+turn. An agent with 100 runs that wait for an approval gets no new ones. A run,
+webhook or event that cannot start gets status 429 and has to be sent again.
+When only some of the agents that listen could start, the answer is 202 with
+the numbers of `agents` that started and that were `refused`.
 
 Agents made with the API and the last 500 runs are JSON files in `DATA_DIR`,
 readable only for the user of the server. They contain everything the tools

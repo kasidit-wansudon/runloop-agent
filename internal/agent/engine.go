@@ -44,7 +44,7 @@ type Options struct {
 
 	MaxConcurrent   int           // runs that work at the same time, default 4
 	MaxQueued       int           // runs that wait for their turn, default 100
-	MaxWaiting      int           // runs of one agent that wait for an approval, default 100
+	MaxWaiting      int           // an agent with so many runs that wait for an approval gets no new ones, default 100
 	KeepRuns        int           // finished runs that are kept, default 500
 	ApprovalTimeout time.Duration // after that an unanswered request counts as refused, default 24h
 }
