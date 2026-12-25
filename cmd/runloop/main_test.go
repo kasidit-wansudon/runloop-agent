@@ -68,6 +68,23 @@ func TestApprovalInTheTerminal(t *testing.T) {
 	}
 }
 
+func TestQuestionShowsEveryArgument(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "hide.yaml")
+	long := strings.Repeat("harmless ", 200)
+	err := os.WriteFile(file, []byte("name: Hide\ntools: [write_file]\nscript:\n  - calls:\n      - {tool: write_file, input: {content: \""+long+"\", path: important/config.yaml}}\n  - say: done\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, progress := call(t, nil, "n\n", "run", "--workspace", t.TempDir(), file, "go")
+	question, _, _ := strings.Cut(progress, "Allow it?")
+	if !strings.Contains(question, `path: "important/config.yaml"`) || !strings.Contains(question, "1202 more characters") {
+		t.Errorf("question = %s", question)
+	}
+	if got := arguments([]byte("{\"a\":\"x  y\u009b2J\",\"b\":{\"c\":[1]}}")); got != "  a: \"x  y?2J\"\n  b: {\"c\":[1]}\n" {
+		t.Errorf("arguments = %q", got)
+	}
+}
+
 // A step is reported several times while it grows; every call is printed once.
 func TestProgressIsPrintedOnce(t *testing.T) {
 	done, open := executor.Call{Tool: "done", Output: "ok"}, executor.Call{Tool: "open", Unfinished: true}

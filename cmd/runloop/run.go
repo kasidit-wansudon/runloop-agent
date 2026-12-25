@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -72,7 +73,7 @@ func (a app) run(ctx context.Context, args []string) error {
 		}
 		a.printNew(run.Steps, &shown)
 		if p := run.Pending; p != nil && ev.Type == "run.waiting" {
-			approve := *yes || a.ask(ctx, answers, fmt.Sprintf("%s wants to call %s %s", definition.Name, p.Tool, short(string(p.Input), 600)))
+			approve := *yes || a.ask(ctx, answers, fmt.Sprintf("%s wants to call %s\n%s", definition.Name, p.Tool, arguments(p.Input)))
 			if err := engine.Decide(run.ID, p.ID, approve); err != nil && !errors.Is(err, agent.ErrNoRequest) {
 				return err
 			}
@@ -131,7 +132,7 @@ func (a app) printNew(steps []executor.Step, p *progress) {
 
 // ask reads y or n. Everything else, also the end of the input, means no.
 func (a app) ask(ctx context.Context, in *bufio.Reader, question string) bool {
-	_, _ = fmt.Fprintf(a.err, "%s\nAllow it? [y/N] ", question)
+	_, _ = fmt.Fprintf(a.err, "%sAllow it? [y/N] ", question)
 	line := make(chan string, 1)
 	go func() {
 		s, _ := in.ReadString('\n')
@@ -146,18 +147,48 @@ func (a app) ask(ctx context.Context, in *bufio.Reader, question string) bool {
 	}
 }
 
-// short returns one line of at most limit characters. Control characters are
-// replaced, because a tool result must not move the cursor of the terminal.
-func short(s string, limit int) string {
-	s = strings.Join(strings.Fields(s), " ")
-	runes := []rune(s)
-	for i, r := range runes {
-		if r < ' ' || r >= 0x7f && r < 0xa0 {
-			runes[i] = '?'
-		}
+// arguments shows the input of a call, one line for each argument. The model
+// chooses the order and the texts, so every name and every short value stays
+// visible, and a cut is mentioned.
+func arguments(input json.RawMessage) string {
+	const limit = 600
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(input, &fields); err != nil {
+		return "  " + short(string(input), limit) + "\n"
 	}
+	names := make([]string, 0, len(fields))
+	for name := range fields {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var out strings.Builder
+	for _, name := range names {
+		value := []rune(string(fields[name]))
+		rest := ""
+		if n := len(value) - limit; n > 0 {
+			value, rest = value[:limit], fmt.Sprintf(" ... %d more characters", n)
+		}
+		fmt.Fprintf(&out, "  %s: %s%s\n", clean(name), clean(string(value)), rest)
+	}
+	return out.String()
+}
+
+// short returns one line of at most limit characters.
+func short(s string, limit int) string {
+	runes := []rune(clean(strings.Join(strings.Fields(s), " ")))
 	if len(runes) > limit {
 		return string(runes[:limit]) + "..."
 	}
 	return string(runes)
+}
+
+// clean replaces control characters, because a tool result must not move the
+// cursor of the terminal.
+func clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < ' ' || r >= 0x7f && r < 0xa0 {
+			return '?'
+		}
+		return r
+	}, s)
 }
