@@ -592,7 +592,8 @@ func (e *Engine) GetRun(id string) (Run, error) {
 	return r.snapshot(), nil
 }
 
-// ListRuns returns the runs, the newest first. An empty agentID means all.
+// ListRuns returns the runs that wait for a person and then all others, the
+// newest first. An empty agentID means all.
 func (e *Engine) ListRuns(agentID string, limit int) []Run {
 	e.mu.RLock()
 	out := make([]Run, 0, len(e.runs))
@@ -602,15 +603,18 @@ func (e *Engine) ListRuns(agentID string, limit int) []Run {
 		}
 	}
 	e.mu.RUnlock()
-	newestFirst(out)
+	waitingFirst(out)
 	if limit > 0 && len(out) > limit {
 		out = out[:limit]
 	}
 	return out
 }
 
-func newestFirst(runs []Run) {
+func waitingFirst(runs []Run) {
 	sort.Slice(runs, func(i, j int) bool {
+		if a, b := runs[i].Status == StatusWaiting, runs[j].Status == StatusWaiting; a != b {
+			return a
+		}
 		if !runs[i].CreatedAt.Equal(runs[j].CreatedAt) {
 			return runs[i].CreatedAt.After(runs[j].CreatedAt)
 		}

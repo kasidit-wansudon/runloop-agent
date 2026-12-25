@@ -453,6 +453,22 @@ func TestOldRunsAreForgotten(t *testing.T) {
 	})
 }
 
+func TestOpenRequestsAreListedFirst(t *testing.T) {
+	e := newEngine(t, Options{})
+	create(t, e, Definition{ID: "writer", Tools: []string{"write_file"}, Script: write})
+	create(t, e, Definition{ID: "clock", Tools: []string{"current_time"}, Script: say})
+	waiting := dispatch(t, e, "writer")
+	until(t, "request", hasStatus(e, waiting, StatusWaiting))
+	var last string
+	for i := 0; i < 3; i++ {
+		last = dispatch(t, e, "clock")
+		wait(t, e, last)
+	}
+	if runs := e.ListRuns("", 2); runs[0].ID != waiting || runs[1].ID != last {
+		t.Errorf("runs = %+v", runs)
+	}
+}
+
 func TestRemember(t *testing.T) {
 	var mu sync.Mutex
 	var asked []string

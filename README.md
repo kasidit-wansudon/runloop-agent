@@ -109,7 +109,7 @@ Send `Authorization: Bearer <API_TOKEN>` if a token is set, and
 |---|---|
 | `GET /api/v1/agents`, `POST`, `GET /{id}`, `DELETE /{id}` | agents, same fields as in YAML |
 | `POST /api/v1/agents/{id}/run` with `{"input": "..."}` | returns a `run_id` at once |
-| `GET /api/v1/runs?agent=&limit=`, `GET /api/v1/runs/{id}` | runs; only the single run has its steps |
+| `GET /api/v1/runs?agent=&limit=`, `GET /api/v1/runs/{id}` | runs that wait for an approval, then the newest; only the single run has its steps |
 | `POST /api/v1/runs/{id}/decision` with `{"request_id": "...", "approve": true}` | answer to the `pending` request of a run |
 | `POST /api/v1/runs/{id}/cancel` with `{}` | |
 | `POST /api/v1/events/{name}` with `{"payload": "..."}` | starts agents with this event trigger |
