@@ -69,6 +69,10 @@ func (c Config) Validate() error {
 
 func (c Config) schedule() (cron.Schedule, error) {
 	spec := c.Cron
+	// The cron library crashes when nothing follows such a prefix.
+	if (strings.HasPrefix(spec, "TZ=") || strings.HasPrefix(spec, "CRON_TZ=")) && !strings.Contains(spec, " ") {
+		return nil, fmt.Errorf("cron %q: the five fields are missing; the time zone belongs into timezone", spec)
+	}
 	if c.Timezone != "" {
 		if _, err := time.LoadLocation(c.Timezone); err != nil {
 			return nil, err
