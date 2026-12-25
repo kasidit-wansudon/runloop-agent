@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -29,6 +30,73 @@ func TestFiles(t *testing.T) {
 	}
 	if _, err := (&ReadFile{Root: root}).Execute(ctx, map[string]any{"path": "a"}); err == nil {
 		t.Error("a directory is not a file")
+	}
+}
+
+// Several runs work in one workspace at the same time.
+func TestWriteFileIsAllOrNothing(t *testing.T) {
+	root := t.TempDir()
+	ctx := context.Background()
+	texts := []string{strings.Repeat("A", 200_000), strings.Repeat("b", 1000)}
+	write := func(content string) {
+		if _, err := (&WriteFile{Root: root}).Execute(ctx, map[string]any{"path": "r.md", "content": content}); err != nil {
+			t.Error(err)
+		}
+	}
+	write(texts[0])
+	var writers sync.WaitGroup
+	for _, content := range texts {
+		writers.Add(1)
+		go func(content string) {
+			defer writers.Done()
+			for i := 0; i < 300; i++ {
+				write(content)
+			}
+		}(content)
+	}
+	ended := make(chan struct{})
+	go func() { writers.Wait(); close(ended) }()
+	for running := true; running; {
+		select {
+		case <-ended:
+			running = false
+		default:
+		}
+		got, err := (&ReadFile{Root: root}).Execute(ctx, map[string]any{"path": "r.md"})
+		if err != nil || got != texts[0] && got != texts[1] {
+			t.Fatalf("%d bytes, neither of the two texts, %v", len(got), err)
+		}
+	}
+	if entries, _ := os.ReadDir(root); len(entries) != 1 {
+		t.Errorf("%d files are left", len(entries))
+	}
+}
+
+func TestWriteFileKeepsTheMode(t *testing.T) {
+	root := t.TempDir()
+	for name, mode := range map[string]os.FileMode{"script.sh": 0o755, "locked": 0o444, tempFile + "left-by-a-crash": 0o644} {
+		path := filepath.Join(root, name)
+		if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := context.Background()
+	if _, err := (&WriteFile{Root: root}).Execute(ctx, map[string]any{"path": "script.sh", "content": "new"}); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(filepath.Join(root, "script.sh")); err != nil || info.Mode().Perm() != 0o755 || info.Size() != 3 {
+		t.Errorf("%v, %v", info, err)
+	}
+	if os.Getuid() != 0 { // root may write everything
+		if _, err := (&WriteFile{Root: root}).Execute(ctx, map[string]any{"path": "locked", "content": "new"}); err == nil {
+			t.Error("a write-protected file was replaced")
+		}
+	}
+	if out, err := (&ListFiles{Root: root}).Execute(ctx, nil); err != nil || out != "locked\t3\nscript.sh\t3\n" {
+		t.Errorf("list: %q, %v", out, err)
 	}
 }
 
