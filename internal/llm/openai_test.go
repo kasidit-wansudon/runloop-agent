@@ -110,6 +110,24 @@ func TestOpenAIDetails(t *testing.T) {
 	}
 }
 
+func TestOpenAIUsageIsNeverNegative(t *testing.T) {
+	for _, usage := range []string{`{"prompt_tokens":-1,"completion_tokens":0}`, `{"prompt_tokens":5,"completion_tokens":-9}`} {
+		o, _ := server(t, `{"choices":[{"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":`+usage+`}`)
+		got, err := o.Complete(context.Background(), Request{Messages: []Message{{Role: RoleUser, Content: "go"}}})
+		if err != nil || got.Usage.Input <= 0 || got.Usage.Output <= 0 {
+			t.Errorf("%s: usage %+v, %v", usage, got.Usage, err)
+		}
+	}
+}
+
+func TestOpenAIContentFilterIsNoAnswer(t *testing.T) {
+	o, seen := server(t, `{"choices":[{"message":{"role":"assistant","content":"The three reasons are: 1."},"finish_reason":"content_filter"}]}`)
+	got, err := o.Complete(context.Background(), Request{Messages: []Message{{Role: RoleUser, Content: "go"}}})
+	if err == nil || !strings.Contains(err.Error(), "content filter") || len(*seen) != 1 {
+		t.Errorf("%d requests, answer %+v, %v", len(*seen), got, err)
+	}
+}
+
 func TestScripted(t *testing.T) {
 	s := &Scripted{Turns: []ScriptedTurn{
 		{Calls: []ScriptedCall{{Tool: "a", Input: map[string]any{"q": "<{{last_result}}>", "n": 3}}}},

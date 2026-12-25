@@ -117,6 +117,9 @@ func fromOpenAI(req Request, resp openai.ChatCompletionResponse) (Response, erro
 	if choice.Message.Refusal != "" {
 		return Response{}, fmt.Errorf("openai: the model refused: %s", choice.Message.Refusal)
 	}
+	if choice.FinishReason == openai.FinishReasonContentFilter {
+		return Response{}, errors.New("openai: the content filter of the provider cut the answer off")
+	}
 	msg := Message{Role: RoleAssistant, Content: choice.Message.Content}
 	for i, c := range choice.Message.ToolCalls {
 		id := c.ID
@@ -126,7 +129,8 @@ func fromOpenAI(req Request, resp openai.ChatCompletionResponse) (Response, erro
 		msg.ToolCalls = append(msg.ToolCalls, ToolCall{ID: id, Name: c.Function.Name, Arguments: c.Function.Arguments})
 	}
 	usage := Usage{Input: resp.Usage.PromptTokens, Output: resp.Usage.CompletionTokens}
-	if usage.Total() == 0 {
+	// Some servers send no numbers, some send -1.
+	if usage.Input < 0 || usage.Output < 0 || usage.Total() == 0 {
 		usage = EstimateUsage(req, msg)
 	}
 	return Response{Message: msg, Usage: usage, Truncated: choice.FinishReason == openai.FinishReasonLength}, nil
