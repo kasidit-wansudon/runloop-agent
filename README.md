@@ -41,6 +41,7 @@ for example Ollama with `http://localhost:11434/v1`. All settings are in
 [.env.example](.env.example); the program reads the environment, so load the
 file with `set -a; . ./.env; set +a`.
 
+Flags stand before the file: `runloop run --workspace ./notes agent.yaml "..."`.
 `runloop run` prints progress to stderr and only the answer to stdout. It ends
 with code 0 when there is an answer and 1 when there is none.
 
@@ -83,7 +84,7 @@ nobody can stop what it still does.
 ## What keeps an agent in check
 
 - **Limits:** steps, tokens, time for the run and for each tool, size of tool
-  results. A run also ends when the same call returns the same result three
+  results. Waiting for an approval does not count as time. A run also ends when the same call returns the same result three
   times. Such a run is `stopped`, never `completed`.
 - **Approval:** a call that changes something (writing, posting, any HTTP
   method except GET and HEAD) waits for a person unless the tool is in
@@ -154,8 +155,10 @@ make web     # test and rebuild the dashboard, needs Node 22.18 or newer
 
 ## Not there
 
-- One server process only; runs that were working when it stops are marked as
-  failed and do not continue.
+- One server process for one `DATA_DIR`. Runs that were working or waiting when
+  it stops do not continue: after a normal stop they are `cancelled`, after a
+  crash `failed`. Their steps show which calls were made; a call that is
+  `unfinished` was started and nobody knows its result.
 - One token for everybody, no users or roles.
 - No browser control, no plugins at runtime, no agents that start each other.
 - Tool calls of one step run one after the other.

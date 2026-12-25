@@ -329,6 +329,9 @@ func TestRestart(t *testing.T) {
 	create(t, first, Definition{ID: "clock", Tools: []string{"current_time"}, Script: say, Triggers: []trigger.Config{{Type: trigger.Event, Event: "x"}}})
 	create(t, first, Definition{ID: "file", FromFile: true})
 	done := wait(t, first, dispatch(t, first, "clock"))
+	create(t, first, Definition{ID: "writer", Tools: []string{"write_file"}, Script: write})
+	stopped := dispatch(t, first, "writer")
+	until(t, "request", hasStatus(first, stopped, StatusWaiting))
 	if err := first.Shutdown(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -347,6 +350,9 @@ func TestRestart(t *testing.T) {
 	}
 	if got, err := second.GetRun("lost"); err != nil || got.Status != StatusFailed || got.Pending != nil || got.EndedAt == nil {
 		t.Errorf("lost run = %+v, %v", got, err)
+	}
+	if got, err := second.GetRun(stopped); err != nil || got.Status != StatusCancelled || got.Error != ErrStopped.Error() {
+		t.Errorf("run at a normal stop = %+v, %v", got, err)
 	}
 	if _, err := second.GetAgent("file"); !errors.Is(err, ErrNotFound) {
 		t.Error("an agent from a file was saved, a deleted file would come back")
