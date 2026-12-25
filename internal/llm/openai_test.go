@@ -111,11 +111,12 @@ func TestOpenAIDetails(t *testing.T) {
 	}
 }
 
-func TestOpenAIUsageIsNeverNegative(t *testing.T) {
-	for _, usage := range []string{`{"prompt_tokens":-1,"completion_tokens":0}`, `{"prompt_tokens":5,"completion_tokens":-9}`} {
+func TestOpenAIUsageIsPlausible(t *testing.T) {
+	for _, usage := range []string{`{"prompt_tokens":-1,"completion_tokens":0}`, `{"prompt_tokens":5,"completion_tokens":-9}`,
+		`{"prompt_tokens":9223372036854775807,"completion_tokens":1}`, `{"prompt_tokens":5,"completion_tokens":9223372036854775807}`} {
 		o, _ := server(t, `{"choices":[{"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":`+usage+`}`)
 		got, err := o.Complete(context.Background(), Request{Messages: []Message{{Role: RoleUser, Content: "go"}}})
-		if err != nil || got.Usage.Input <= 0 || got.Usage.Output <= 0 {
+		if err != nil || got.Usage.Input <= 0 || got.Usage.Output <= 0 || got.Usage.Input > 100 || got.Usage.Output > 100 {
 			t.Errorf("%s: usage %+v, %v", usage, got.Usage, err)
 		}
 	}

@@ -110,6 +110,8 @@ func toOpenAI(req Request) openai.ChatCompletionRequest {
 	return out
 }
 
+const maxUsage = 1 << 30 // tokens of one answer that are believed
+
 func fromOpenAI(req Request, resp openai.ChatCompletionResponse) (Response, error) {
 	if len(resp.Choices) == 0 {
 		return Response{}, errors.New("openai: answer without choices")
@@ -130,8 +132,9 @@ func fromOpenAI(req Request, resp openai.ChatCompletionResponse) (Response, erro
 		msg.ToolCalls = append(msg.ToolCalls, ToolCall{ID: id, Name: c.Function.Name, Arguments: c.Function.Arguments})
 	}
 	usage := Usage{Input: resp.Usage.PromptTokens, Output: resp.Usage.CompletionTokens}
-	// Some servers send no numbers, some send -1.
-	if usage.Input < 0 || usage.Output < 0 || usage.Total() == 0 {
+	// Some servers send no numbers, some send -1. A number that no answer can
+	// have would overflow the sum of the run and so its budget.
+	if usage.Input < 0 || usage.Output < 0 || usage.Input > maxUsage || usage.Output > maxUsage || usage.Total() == 0 {
 		usage = EstimateUsage(req, msg)
 	}
 	return Response{Message: msg, Usage: usage, Truncated: choice.FinishReason == openai.FinishReasonLength}, nil
