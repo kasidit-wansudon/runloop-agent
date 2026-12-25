@@ -28,7 +28,8 @@ func NewOpenAI(apiKey, baseURL string) *OpenAI {
 	if baseURL != "" {
 		cfg.BaseURL = baseURL
 	}
-	cfg.HTTPClient = &http.Client{Timeout: 5 * time.Minute}
+	// Without a timeout: the context carries the time limit of the run.
+	cfg.HTTPClient = &http.Client{}
 	return &OpenAI{
 		client:  openai.NewClientWithConfig(cfg),
 		ready:   apiKey != "" || baseURL != "",

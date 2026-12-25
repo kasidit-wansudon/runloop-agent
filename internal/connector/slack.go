@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"time"
 )
 
 // Slack posts messages.
@@ -20,7 +19,7 @@ type Slack struct {
 
 // NewSlack needs a bot token with the scope chat:write.
 func NewSlack(token string) *Slack {
-	return &Slack{token: token, base: "https://slack.com/api", client: &http.Client{Timeout: 30 * time.Second}}
+	return &Slack{token: token, base: "https://slack.com/api", client: &http.Client{}}
 }
 
 // ID implements Connector.

@@ -63,8 +63,9 @@ func newWebClient(allowPrivate bool) *http.Client {
 			return nil
 		}
 	}
+	// No client of this package has a timeout of its own: the context of the
+	// call carries the limits of the agent.
 	return &http.Client{
-		Timeout: 60 * time.Second,
 		// No proxy: a proxy would make the connection, and the check above
 		// would only see the address of the proxy.
 		Transport: &http.Transport{DialContext: dialer.DialContext, TLSHandshakeTimeout: 10 * time.Second, ForceAttemptHTTP2: true},

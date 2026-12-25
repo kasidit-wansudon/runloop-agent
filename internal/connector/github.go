@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
-	"time"
 )
 
 // GitHub reads issues, pull requests and code, and can open issues and write
@@ -24,7 +23,7 @@ type GitHub struct {
 
 // NewGitHub returns the tool. The token may be empty.
 func NewGitHub(token string) *GitHub {
-	return &GitHub{token: token, base: "https://api.github.com", client: &http.Client{Timeout: 30 * time.Second}}
+	return &GitHub{token: token, base: "https://api.github.com", client: &http.Client{}}
 }
 
 // ID implements Connector.

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -125,6 +126,14 @@ func TestOpenAIContentFilterIsNoAnswer(t *testing.T) {
 	got, err := o.Complete(context.Background(), Request{Messages: []Message{{Role: RoleUser, Content: "go"}}})
 	if err == nil || !strings.Contains(err.Error(), "content filter") || len(*seen) != 1 {
 		t.Errorf("%d requests, answer %+v, %v", len(*seen), got, err)
+	}
+}
+
+// A slow local model may need more than any fixed time; the run has a limit.
+func TestOpenAIHasNoTimeoutOfItsOwn(t *testing.T) {
+	client := reflect.ValueOf(NewOpenAI("k", "").client).Elem().FieldByName("config").FieldByName("HTTPClient").Elem().Elem()
+	if limit := client.FieldByName("Timeout").Int(); limit != 0 {
+		t.Errorf("every answer is cut off after %s", time.Duration(limit))
 	}
 }
 

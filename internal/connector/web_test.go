@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestPublicAddress(t *testing.T) {
@@ -47,6 +48,25 @@ func TestWebToolsStayOutOfPrivateNetworks(t *testing.T) {
 	}
 	if hits != 0 {
 		t.Errorf("%d requests arrived", hits)
+	}
+}
+
+// The limits of the agent decide, so a tool must not have a shorter one.
+func TestOnlyTheContextLimitsTheTime(t *testing.T) {
+	web := newWebClient(true)
+	for name, c := range map[string]*http.Client{"web": web, "github": NewGitHub("").client, "slack": NewSlack("").client} {
+		if c.Timeout != 0 {
+			t.Errorf("%s ends every call after %s", name, c.Timeout)
+		}
+	}
+	open := make(chan struct{})
+	s := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-open }))
+	defer s.Close()
+	defer close(open)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := (&HTTPRequest{client: web}).Execute(ctx, map[string]any{"url": s.URL}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("error = %v", err)
 	}
 }
 
