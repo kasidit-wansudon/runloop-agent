@@ -413,11 +413,7 @@ func (e *Engine) execute(ctx context.Context, d Definition, run *Run, l *live) {
 				return e.waitForPerson(ctx, run, l, a)
 			},
 			OnStep: func(s executor.Step) {
-				e.update(run, "run.step", func(r *Run) {
-					r.Steps = append(r.Steps, s)
-					r.Usage.Input += s.Usage.Input
-					r.Usage.Output += s.Usage.Output
-				})
+				e.update(run, "run.step", func(r *Run) { r.record(s) })
 			},
 			OnCall: e.opts.Metrics.Call,
 		})

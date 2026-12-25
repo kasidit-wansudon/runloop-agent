@@ -82,6 +82,9 @@ type Call struct {
 	Output     string          `json:"output"`
 	Failed     bool            `json:"failed,omitempty"`
 	DurationMS int64           `json:"duration_ms"`
+	// Unfinished means that the tool was started and there is no result yet.
+	// In a run that has ended nobody knows what the call did.
+	Unfinished bool `json:"unfinished,omitempty"`
 }
 
 // Step is one answer of the model together with the calls it asked for.
@@ -113,7 +116,9 @@ type Params struct {
 	// Approve decides about calls with side effects. Without it they are
 	// refused.
 	Approve func(context.Context, Approval) (bool, error)
-	// OnStep is called after every step.
+	// OnStep is called when the model has answered, and again whenever a tool
+	// call of this step has started or ended. The step then replaces the one
+	// with the same index.
 	OnStep func(Step)
 	// OnCall is called after every tool call.
 	OnCall func(tool string, failed bool)
@@ -221,8 +226,8 @@ func (r *run) loop(ctx context.Context) (string, error) {
 			}
 			return answer.Content, nil
 		}
+		r.report(step)
 		if r.usage.Total() >= r.limits.MaxTokens {
-			r.report(step)
 			return "", stopf(StopTokenBudget, "used %d tokens, the limit is %d", r.usage.Total(), r.limits.MaxTokens)
 		}
 
@@ -230,11 +235,18 @@ func (r *run) loop(ctx context.Context) (string, error) {
 		for i, tc := range answer.ToolCalls {
 			var call Call
 			if i < maxCallsPerStep {
-				call, stop = r.call(ctx, tc)
+				call, stop = r.call(ctx, tc, func(started Call) {
+					now := step
+					now.Calls = append(step.Calls[:i:i], started) // a copy, step goes on without it
+					r.report(now)
+				})
 			} else {
 				call = failed(tc, fmt.Sprintf("not executed: at most %d calls in one step", maxCallsPerStep))
 			}
 			step.Calls = append(step.Calls, call)
+			if i < maxCallsPerStep || i == len(answer.ToolCalls)-1 {
+				r.report(step)
+			}
 			if stop != nil {
 				break
 			}
@@ -244,7 +256,6 @@ func (r *run) loop(ctx context.Context) (string, error) {
 			}
 			messages = append(messages, llm.Message{Role: llm.RoleTool, ToolCallID: tc.ID, Content: content})
 		}
-		r.report(step)
 		if stop != nil {
 			return "", stop
 		}
@@ -286,7 +297,8 @@ func (r *run) report(s Step) {
 
 // call runs one tool call. The error is only set when the run has to end;
 // everything else goes back to the model, which can then try another way.
-func (r *run) call(ctx context.Context, tc llm.ToolCall) (Call, error) {
+// begin is told of the call right before the tool starts to work.
+func (r *run) call(ctx context.Context, tc llm.ToolCall, begin func(Call)) (Call, error) {
 	if !contains(r.Tools, tc.Name) {
 		return failed(tc, fmt.Sprintf("tool %q is not available to this agent", tc.Name)), nil
 	}
@@ -321,6 +333,7 @@ func (r *run) call(ctx context.Context, tc llm.ToolCall) (Call, error) {
 		return failed(tc, err.Error()), nil
 	}
 
+	begin(Call{Tool: tc.Name, Input: rawInput(tc), Unfinished: true})
 	start := time.Now()
 	output, err := r.execute(ctx, tool, input) // from now on the input belongs to the tool
 	call := Call{Tool: tc.Name, Input: rawInput(tc), Output: cut(output, r.limits.MaxOutput), DurationMS: time.Since(start).Milliseconds()}

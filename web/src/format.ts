@@ -1,4 +1,4 @@
-import type { Run, Status, Trigger } from "./api.ts";
+import type { Call, Run, Status, Trigger } from "./api.ts";
 
 export const finished = (s: Status): boolean => !["queued", "running", "waiting"].includes(s);
 
@@ -23,6 +23,13 @@ export function duration(ms: number): string {
   if (s < 60) return `${s} s`;
   if (s < 3600) return `${Math.floor(s / 60)} min ${s % 60} s`;
   return `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
+}
+
+/** What to say next to the name of a tool. */
+export function callState(call: Call, run: Status): string {
+  if (call.failed) return "did not work";
+  if (!call.unfinished) return duration(call.duration_ms);
+  return finished(run) ? "started, nobody knows whether it worked" : "working";
 }
 
 export function trigger(t: Trigger): string {

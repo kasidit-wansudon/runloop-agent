@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kasidit-wansudon/runloop-agent/internal/agent"
+	"github.com/kasidit-wansudon/runloop-agent/internal/executor"
 )
 
 func call(t *testing.T, env map[string]string, in string, args ...string) (code int, out, err string) {
@@ -64,6 +65,26 @@ func TestApprovalInTheTerminal(t *testing.T) {
 		if code != 0 || (err == nil) != c.writes {
 			t.Errorf("input %q %s: code %d, file %v, out %q, progress %s", c.in, c.flag, code, err, out, progress)
 		}
+	}
+}
+
+// A step is reported several times while it grows; every call is printed once.
+func TestProgressIsPrintedOnce(t *testing.T) {
+	done, open := executor.Call{Tool: "done", Output: "ok"}, executor.Call{Tool: "open", Unfinished: true}
+	closed := executor.Call{Tool: "open", Output: "no", Failed: true}
+	step := func(i int, calls ...executor.Call) executor.Step {
+		return executor.Step{Index: i, Thought: "t", Calls: calls}
+	}
+	var out bytes.Buffer
+	var p progress
+	for _, steps := range [][]executor.Step{
+		{step(1)}, {step(1, done)}, {step(1, done, open)}, {step(1, done, open)}, {step(1, done, closed)},
+		{step(1, done, closed), step(2, done)}, {step(1, done, closed), step(2, done), step(3)},
+	} {
+		app{err: &out}.printNew(steps, &p)
+	}
+	if got, want := out.String(), "step 1  t\n  done \n  -> ok\n  open \n  !! no\nstep 2  t\n  done \n  -> ok\n"; got != want {
+		t.Errorf("printed %q", got)
 	}
 }
 

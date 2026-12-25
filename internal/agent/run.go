@@ -52,8 +52,20 @@ type Pending struct {
 	executor.Approval
 }
 
+// record adds a step, or replaces the last one by its newer state. The old
+// steps are copied then, because snapshots share them.
+func (r *Run) record(s executor.Step) {
+	if last := len(r.Steps) - 1; last >= 0 && r.Steps[last].Index == s.Index {
+		r.Steps = append(r.Steps[:last:last], s)
+		return
+	}
+	r.Steps = append(r.Steps, s)
+	r.Usage.Input += s.Usage.Input
+	r.Usage.Output += s.Usage.Output
+}
+
 // snapshot returns a copy that the loop does not change any more. Steps are
-// only appended and never edited, so the copy can share them.
+// never edited in place, so the copy can share them.
 func (r *Run) snapshot() Run {
 	c := *r
 	c.Steps = r.Steps[:len(r.Steps):len(r.Steps)]

@@ -92,9 +92,17 @@ func TestToolResultReachesTheModel(t *testing.T) {
 	}}
 	model := &spy{Provider: script(ask("look", "cats"), llm.ScriptedTurn{Say: "Answer: {{last_result}}"})}
 	var steps []Step
+	var reports []string
 	r := Run(context.Background(), model, connector.NewRegistry(look), Params{
 		SystemPrompt: "be kind", Input: "find cats", Tools: []string{"look"},
-		OnStep: func(s Step) { steps = append(steps, s) },
+		OnStep: func(s Step) {
+			steps = append(steps[:s.Index-1:s.Index-1], s)
+			report := fmt.Sprint(s.Index)
+			for _, c := range s.Calls {
+				report += fmt.Sprintf(" %s unfinished=%t", c.Tool, c.Unfinished)
+			}
+			reports = append(reports, report)
+		},
 	})
 	wantStop(t, r, StopAnswer)
 	if r.Output != "Answer: found cats" {
@@ -102,6 +110,9 @@ func TestToolResultReachesTheModel(t *testing.T) {
 	}
 	if len(steps) != 2 || len(steps[0].Calls) != 1 || steps[0].Calls[0].Output != "found cats" {
 		t.Errorf("steps = %+v", steps)
+	}
+	if got := strings.Join(reports, ", "); got != "1, 1 look unfinished=true, 1 look unfinished=false, 2" {
+		t.Errorf("reports = %s", got)
 	}
 	var roles []llm.Role
 	for _, m := range model.requests[1].Messages {

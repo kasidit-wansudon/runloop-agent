@@ -113,9 +113,16 @@ function showAgent(id: string): void {
   );
 }
 
-// Run page. New steps are added at the end, so an open result stays open.
+// Run page. New steps and calls are added at the end, so an open result stays
+// open.
 
-let shown: { id: string; head: HTMLElement; steps: HTMLElement; foot: HTMLElement; count: number; foot_key: string } | undefined;
+interface ShownStep {
+  item: HTMLElement;
+  thought: HTMLElement;
+  done: number; // calls with a result
+}
+
+let shown: { id: string; head: HTMLElement; list: HTMLElement; steps: ShownStep[]; foot: HTMLElement; foot_key: string } | undefined;
 let request = 0;
 
 async function showRun(id: string): Promise<void> {
@@ -129,9 +136,9 @@ async function showRun(id: string): Promise<void> {
   }
   if (mine !== request || location.hash !== `#/run/${id}`) return; // a newer answer is on its way
   if (shown?.id !== id) {
-    shown = { id, head: h("header"), steps: h("ol", { className: "steps" }), foot: h("div", { className: "foot" }), count: 0, foot_key: "" };
+    shown = { id, head: h("header"), list: h("ol", { className: "steps" }), steps: [], foot: h("div", { className: "foot" }), foot_key: "" };
     shown.foot.setAttribute("aria-live", "polite");
-    detail.replaceChildren(back(), shown.head, shown.steps, shown.foot);
+    detail.replaceChildren(back(), shown.head, shown.list, shown.foot);
   }
   const page = shown;
   const end = run.ended_at ? Date.parse(run.ended_at) : Date.now();
@@ -145,10 +152,10 @@ async function showRun(id: string): Promise<void> {
     h("p", { className: "lead" }, run.input),
     h("p", { className: "facts" }, facts.join(", "), ", ", time(run.created_at)),
   );
-  const steps = run.steps ?? [];
-  page.steps.append(...steps.slice(page.count).map((s) => showStep(s, run)));
-  page.count = steps.length;
-
+  for (const [i, step] of (run.steps ?? []).entries()) {
+    const at = (page.steps[i] ??= newStep(page.list));
+    updateStep(at, step, run);
+  }
   const key = `${run.status} ${run.pending?.id ?? ""}`;
   if (key !== page.foot_key) {
     page.foot_key = key;
@@ -156,20 +163,32 @@ async function showRun(id: string): Promise<void> {
   }
 }
 
-function showStep(step: Step, run: Run): HTMLElement {
-  const calls = step.calls ?? [];
-  // The last step repeats the answer that is shown below.
-  const thought = calls.length === 0 && run.status === "completed" ? "Gave the answer" : step.thought;
-  return h("li", {}, thought ? h("p", { className: "thought" }, thought) : "", ...calls.map(showCall));
+function newStep(list: HTMLElement): ShownStep {
+  const thought = h("p", { className: "thought" });
+  const item = h("li", {}, thought);
+  list.append(item);
+  return { item, thought, done: 0 };
 }
 
-function showCall(call: Call): HTMLElement {
+function updateStep(at: ShownStep, step: Step, run: Run): void {
+  const calls = step.calls ?? [];
+  // The last step repeats the answer that is shown below.
+  const thought = (calls.length === 0 && run.status === "completed" ? "Gave the answer" : step.thought) ?? "";
+  if (at.thought.textContent !== thought) at.thought.textContent = thought;
+  at.thought.hidden = !thought;
+  // Only the last call can be without a result; it is drawn again every time.
+  while (at.item.children.length > 1 + at.done) at.item.lastElementChild?.remove();
+  at.item.append(...calls.slice(at.done).map((c) => showCall(c, run)));
+  at.done = calls.filter((c) => !c.unfinished).length;
+}
+
+function showCall(call: Call, run: Run): HTMLElement {
   return h(
     "div",
     { className: call.failed ? "call failed" : "call" },
-    h("div", { className: "tool" }, h("code", {}, call.tool), h("span", {}, call.failed ? "did not work" : format.duration(call.duration_ms))),
+    h("div", { className: "tool" }, h("code", {}, call.tool), h("span", {}, format.callState(call, run.status))),
     h("pre", {}, format.input(call.input)),
-    h("details", { open: call.output.length < 400 || !!call.failed }, h("summary", {}, "Result"), h("pre", {}, call.output)),
+    call.unfinished ? "" : h("details", { open: call.output.length < 400 || !!call.failed }, h("summary", {}, "Result"), h("pre", {}, call.output)),
   );
 }
 

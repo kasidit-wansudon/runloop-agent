@@ -13,6 +13,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/kasidit-wansudon/runloop-agent/internal/agent"
+	"github.com/kasidit-wansudon/runloop-agent/internal/executor"
 )
 
 // run executes one agent. The progress goes to stderr and the answer to
@@ -64,14 +65,12 @@ func (a app) run(ctx context.Context, args []string) error {
 	defer stopCancel()
 
 	answers := bufio.NewReader(a.in)
-	printed := 0
+	var shown progress
 	for ev := range events {
 		if run, err = engine.GetRun(run.ID); err != nil {
 			return err
 		}
-		for ; printed < len(run.Steps); printed++ {
-			a.printStep(run, printed)
-		}
+		a.printNew(run.Steps, &shown)
 		if p := run.Pending; p != nil && ev.Type == "run.waiting" {
 			approve := *yes || a.ask(ctx, answers, fmt.Sprintf("%s wants to call %s %s", definition.Name, p.Tool, short(string(p.Input), 600)))
 			if err := engine.Decide(run.ID, p.ID, approve); err != nil && !errors.Is(err, agent.ErrNoRequest) {
@@ -102,18 +101,31 @@ func (a app) run(ctx context.Context, args []string) error {
 	return nil
 }
 
-func (a app) printStep(run agent.Run, i int) {
-	step := run.Steps[i]
-	if len(step.Calls) == 0 {
-		return // the answer, printed at the end
-	}
-	_, _ = fmt.Fprintf(a.err, "step %d  %s\n", step.Index, short(step.Thought, 200))
-	for _, c := range step.Calls {
-		mark := "->"
-		if c.Failed {
-			mark = "!!"
+// progress says how many steps, and calls of the step after them, are printed.
+type progress struct{ steps, calls int }
+
+// printNew prints the calls that have ended since the last time. A step
+// without calls is the answer, which is printed at the end.
+func (a app) printNew(steps []executor.Step, p *progress) {
+	for ; p.steps < len(steps); p.steps, p.calls = p.steps+1, 0 {
+		step := steps[p.steps]
+		for ; p.calls < len(step.Calls); p.calls++ {
+			c := step.Calls[p.calls]
+			if c.Unfinished {
+				return
+			}
+			if p.calls == 0 {
+				_, _ = fmt.Fprintf(a.err, "step %d  %s\n", step.Index, short(step.Thought, 200))
+			}
+			mark := "->"
+			if c.Failed {
+				mark = "!!"
+			}
+			_, _ = fmt.Fprintf(a.err, "  %s %s\n  %s %s\n", c.Tool, short(string(c.Input), 200), mark, short(c.Output, 200))
 		}
-		_, _ = fmt.Fprintf(a.err, "  %s %s\n  %s %s\n", c.Tool, short(string(c.Input), 200), mark, short(c.Output, 200))
+		if p.steps == len(steps)-1 {
+			return // more calls can follow
+		}
 	}
 }
 

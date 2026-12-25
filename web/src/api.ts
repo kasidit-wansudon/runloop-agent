@@ -33,6 +33,7 @@ export interface Call {
   output: string;
   failed?: boolean;
   duration_ms: number;
+  unfinished?: boolean; // started, no result yet
 }
 
 export interface Step {

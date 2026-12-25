@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -236,7 +237,7 @@ func TestDecisionWhileAllSlotsAreTaken(t *testing.T) {
 				t.Errorf("second answer: %v", err)
 			}
 			close(open)
-			until(t, "next step", func() bool { r, _ := e.GetRun(id); return len(r.Steps) > 0 })
+			until(t, "next step", func() bool { r, _ := e.GetRun(id); return len(r.Steps) > 1 })
 			if run, _ = e.GetRun(id); run.Steps[0].Calls[0].Failed != (name == "expired") {
 				t.Errorf("call = %+v", run.Steps[0].Calls[0])
 			}
@@ -355,6 +356,78 @@ func TestRestart(t *testing.T) {
 	}
 }
 
+// While a step is not finished, and after a crash in it, the record has to
+// show what was done already, or somebody does it a second time.
+func TestCallsAreRecordedAtOnce(t *testing.T) {
+	path := t.TempDir()
+	dir, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := make(chan struct{})
+	tools := connector.Builtin(connector.Config{Workspace: t.TempDir()})
+	tools.Register(&slowTool{open})
+	first := newEngine(t, Options{Store: dir, Tools: tools})
+	t.Cleanup(func() { close(open) }) // before the shutdown
+	create(t, first, Definition{ID: "a", Tools: []string{"write_file", "slow"}, AutoApprove: []string{"slow"}, Script: []llm.ScriptedTurn{
+		{Say: "both", Calls: []llm.ScriptedCall{{Tool: "slow"}, {Tool: "write_file", Input: map[string]any{"path": "a", "content": "x"}}, {Tool: "slow"}}},
+		{Say: "done"},
+	}})
+	id := dispatch(t, first, "a")
+	open <- struct{}{} // ends the first call
+	until(t, "request", hasStatus(first, id, StatusWaiting))
+	run, _ := first.GetRun(id)
+	if len(run.Steps) != 1 || len(run.Steps[0].Calls) != 1 || run.Steps[0].Calls[0].Output != "sent" || run.Usage.Total() == 0 {
+		t.Errorf("the person who decides sees %+v", run.Steps)
+	}
+	if err := first.Decide(id, run.Pending.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	until(t, "third call", func() bool { r, _ := first.GetRun(id); return len(r.Steps[0].Calls) == 3 })
+	usage := run.Usage
+
+	// What a server finds that starts after a crash.
+	crash, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	until(t, "saved record", func() bool {
+		var saved Run
+		if err := dir.Load(kindRun, func(data []byte) error { return json.Unmarshal(data, &saved) }); err != nil {
+			t.Fatal(err)
+		}
+		if err := crash.Save(kindRun, saved.ID, saved); err != nil {
+			t.Fatal(err)
+		}
+		return len(saved.Steps[0].Calls) == 3
+	})
+	second := newEngine(t, Options{Store: crash})
+	run, err = second.GetRun(id)
+	if err != nil || run.Status != StatusFailed || run.Usage != usage {
+		t.Fatalf("run = %+v, %v", run, err)
+	}
+	if calls := run.Steps[0].Calls; calls[0].Unfinished || calls[1].Unfinished || !calls[2].Unfinished {
+		t.Errorf("calls = %+v", calls)
+	}
+}
+
+// slowTool ends one call for every value in the channel.
+type slowTool struct{ open chan struct{} }
+
+func (*slowTool) ID() string                     { return "slow" }
+func (*slowTool) Description() string            { return "" }
+func (*slowTool) InputSchema() map[string]any    { return map[string]any{"type": "object"} }
+func (*slowTool) SideEffect(map[string]any) bool { return true }
+func (*slowTool) Ready() error                   { return nil }
+func (s *slowTool) Execute(ctx context.Context, _ map[string]any) (string, error) {
+	select {
+	case <-s.open:
+		return "sent", nil
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
 func TestOldRunsAreForgotten(t *testing.T) {
 	dir, err := store.Open(t.TempDir())
 	if err != nil {
@@ -435,7 +508,7 @@ func TestSubscribers(t *testing.T) {
 			break
 		}
 	}
-	if s := strings.Join(got, " "); s != "run.queued run.running run.step run.step run.ended" {
+	if s := strings.Join(got, " "); s != "run.queued run.running run.step run.step run.step run.step run.ended" {
 		t.Errorf("events = %s", s)
 	}
 	end()
