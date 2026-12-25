@@ -122,6 +122,41 @@ func TestGitHub(t *testing.T) {
 	}
 }
 
+// The list of issues also contains pull requests, often more than issues.
+func TestGitHubListsAreCompleteOrSaySo(t *testing.T) {
+	pull, issue := `{"number":1,"title":"pull","pull_request":{}}`, `{"number":7,"title":"issue"}`
+	many := func(item string, n int) string {
+		return "[" + strings.TrimSuffix(strings.Repeat(item+",", n), ",") + "]"
+	}
+	for name, c := range map[string]struct {
+		pages  []string // the last one is repeated
+		action string
+		issues int
+		says   string
+		asked  int
+	}{
+		"issue on page 2":  {[]string{many(pull, 100), many(issue, 1)}, "list_issues", 1, "", 2},
+		"exactly 50":       {[]string{many(issue, 50)}, "list_issues", 50, "", 1},
+		"51":               {[]string{many(issue, 51)}, "list_issues", 50, "only the newest 50 are listed", 1},
+		"51 pull requests": {[]string{many(issue, 51)}, "list_prs", 50, "only the newest 50 are listed", 1},
+		"no end":           {[]string{many(pull, 100)}, "list_issues", 0, "only the newest 500 issues and pull requests were searched", 5},
+		"nothing":          {[]string{many(pull, 100), "[]"}, "list_issues", 0, "Nothing is open.", 2},
+	} {
+		asked := 0
+		g := github(t, "", func(w http.ResponseWriter, r *http.Request) {
+			if q := r.URL.Query(); q.Get("page") != fmt.Sprint(asked+1) || q.Get("state") != "open" {
+				t.Errorf("%s: query %s", name, r.URL.RawQuery)
+			}
+			_, _ = io.WriteString(w, c.pages[min(asked, len(c.pages)-1)])
+			asked++
+		})
+		out, err := g.Execute(context.Background(), map[string]any{"action": c.action, "owner": "o", "repo": "r"})
+		if err != nil || strings.Count(out, "#7 issue") != c.issues || !strings.Contains(out, c.says) || c.says == "" && strings.Contains(out, "only") || asked != c.asked {
+			t.Errorf("%s: %d requests, %q, %v", name, asked, out, err)
+		}
+	}
+}
+
 func TestGitHubComment(t *testing.T) {
 	g := github(t, "tok", func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)

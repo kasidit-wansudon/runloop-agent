@@ -59,6 +59,12 @@ func (c *GitHub) SideEffect(input map[string]any) bool {
 // Ready implements Connector.
 func (c *GitHub) Ready() error { return nil }
 
+const (
+	maxItems   = 50  // issues or pull requests that a list shows
+	githubPage = 100 // the most that GitHub sends at once
+	maxPages   = 5   // without a token GitHub answers 60 requests in an hour
+)
+
 var githubName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 type githubItem struct {
@@ -133,17 +139,29 @@ func (c *GitHub) Execute(ctx context.Context, input map[string]any) (string, err
 		if action == "list_prs" {
 			kind = "/pulls"
 		}
-		var items []githubItem
-		if err := c.call(ctx, http.MethodGet, path+kind+"?state=open&per_page=50", nil, &items); err != nil {
-			return "", err
-		}
 		var lines []string
-		for _, i := range items {
-			// GitHub also lists pull requests as issues.
-			if action == "list_issues" && len(i.PullRequest) > 0 {
-				continue
+		for page := 1; ; page++ {
+			var items []githubItem
+			if err := c.call(ctx, http.MethodGet, fmt.Sprintf("%s%s?state=open&per_page=%d&page=%d", path, kind, githubPage, page), nil, &items); err != nil {
+				return "", err
 			}
-			lines = append(lines, i.line())
+			for _, i := range items {
+				// GitHub also lists pull requests as issues.
+				if action == "list_issues" && len(i.PullRequest) > 0 {
+					continue
+				}
+				if len(lines) == maxItems {
+					return strings.Join(lines, "\n") + fmt.Sprintf("\n... only the newest %d are listed", maxItems), nil
+				}
+				lines = append(lines, i.line())
+			}
+			if len(items) < githubPage { // the last page
+				break
+			}
+			if page == maxPages {
+				lines = append(lines, fmt.Sprintf("... only the newest %d issues and pull requests were searched, there can be older ones", maxPages*githubPage))
+				break
+			}
 		}
 		if len(lines) == 0 {
 			return "Nothing is open.", nil
