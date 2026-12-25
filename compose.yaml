@@ -1,0 +1,23 @@
+services:
+  runloop:
+    build: .
+    ports:
+      - "127.0.0.1:8080:8080"
+    env_file: .env
+    environment:
+      # The container listens on all its addresses, so a token is required.
+      API_TOKEN: ${API_TOKEN:?set API_TOKEN in .env}
+      # These belong to the container, whatever .env says.
+      ADDR: 0.0.0.0:8080
+      AGENTS_DIR: /agents
+      DATA_DIR: /data
+      WORKSPACE: /workspace
+    volumes:
+      - ./examples/agents:/agents:ro
+      - data:/data
+      - workspace:/workspace
+    restart: unless-stopped
+
+volumes:
+  data:
+  workspace:

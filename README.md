@@ -1,301 +1,157 @@
-<div align="center">
+# Runloop Agent
 
-# Tasklet Agent
+Runs autonomous AI agents on your own machine: an agent gets a task, asks a
+language model what to do, runs the tools the model asks for, and repeats that
+until there is an answer or a limit is reached. One Go binary with a command
+line, schedules, webhooks, an HTTP API and a dashboard in TypeScript.
 
-**Autonomous AI Agent Platform — Define agents, connect tools, run 24/7**
+![The dashboard shows every step of a run: what the agent said, which tool it called and what came back](docs/dashboard.png)
 
-[![Go](https://img.shields.io/badge/Go-1.22+-00ADD8?style=for-the-badge&logo=go&logoColor=white)](https://go.dev/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](LICENSE)
+**State:** a working project by one developer, not used in production as far as
+I know. The first version (April 2026) did not compile; it was rebuilt in
+December 2026. The API may still change.
 
-*A self-hosted agent runtime that lets you define autonomous AI agents, wire them to external services, and trigger them on any schedule or event — all without writing glue code.*
+## Try it without an API key
 
-</div>
-
----
-
-## What It Does
-
-```
-Define an agent:
-  "Every morning, check our GitHub issues, summarize the critical ones,
-   and post a report to #engineering in Slack."
-
-Tasklet Agent handles the rest:
-  ├── Fires the cron trigger at 9 AM
-  ├── Agent thinks: "I need to call GitHub, then Slack"
-  ├── Calls github connector → fetches open issues
-  ├── Calls http_request connector → checks priority labels
-  ├── Calls slack connector → posts formatted summary
-  └── Stores the result in memory for tomorrow's context
-```
-
-No hand-coded integrations. No orchestration boilerplate. Just intent.
-
----
-
-## Architecture
-
-```
-                     ┌─────────────────────────────────────────┐
-                     │           Tasklet Agent Engine            │
-                     │                                           │
-  Triggers           │  ┌──────────┐    ┌────────────────────┐  │
-  ──────────────────►│  │ Trigger  │───►│   Agent Engine     │  │
-  • Cron schedule    │  │ Manager  │    │                    │  │
-  • Webhook POST     │  │          │    │  ┌──────────────┐  │  │
-  • Named events     │  │ cron     │    │  │ ReAct Loop   │  │  │   External Services
-  • Manual API call  │  │ webhook  │    │  │              │  │  │   ─────────────────
-                     │  │ event    │    │  │ Think → Act  │  │  │──► REST APIs
-                     │  └──────────┘    │  │ → Observe    │  │  │──► GitHub
-                     │                  │  │ → Repeat     │  │  │──► Slack
-                     │  ┌──────────┐    │  └──────┬───────┘  │  │──► Browser/Web
-                     │  │ Memory   │◄───┤         │          │  │──► Any Webhook
-                     │  │  Store   │    │         ▼          │  │
-                     │  │ (Redis)  │    │  ┌──────────────┐  │  │
-                     │  └──────────┘    │  │  Connector   │  │  │
-                     │                  │  │  Registry    │  │  │
-                     │  ┌──────────┐    │  └──────────────┘  │  │
-                     │  │ WebSocket│    └────────────────────┘  │
-                     │  │  Events  │                            │
-                     │  └──────────┘   REST API + Dashboard     │
-                     └─────────────────────────────────────────┘
-                                │              │
-                             :8080           :9090
-                          API + WS        Prometheus
-```
-
----
-
-## Features
-
-### Agent Runtime
-- **ReAct Loop** — LLM reasons through tasks iteratively: Think → Call Tool → Observe → Repeat
-- **Multi-step execution** — Agents can call multiple tools in sequence or parallel to complete complex tasks
-- **Memory** — Redis-backed context: agents remember past runs and build on previous results
-- **Streaming** — Real-time step-by-step execution updates via WebSocket
-
-### Trigger System
-| Type | Description | Example |
-|------|-------------|---------|
-| `cron` | Time-based schedule | `"0 9 * * 1-5"` — every weekday at 9 AM |
-| `webhook` | HTTP POST to dynamic path | `POST /webhooks/github-push` |
-| `event` | Named internal events | `"deploy.completed"`, `"alert.fired"` |
-| `manual` | On-demand via API | `POST /api/v1/agents/{id}/run` |
-
-### Built-in Connectors
-| Connector | What It Does |
-|-----------|-------------|
-| `http_request` | Call any REST API — GET/POST/PUT with auth, headers, body |
-| `browser` | Browse URLs, extract page content, click, fill forms (Playwright) |
-| `slack` | Send messages and notifications to Slack channels or DMs |
-| `github` | Read issues/PRs, search code, post comments |
-| `send_webhook` | Send outbound webhooks to notify external systems |
-
-### Observability
-- Prometheus metrics: run counts, duration histograms, connector call rates
-- Structured JSON logging with correlation IDs
-- Real-time WebSocket event stream for dashboards
-
----
-
-## Quick Start
+Needs Go 1.22 or newer.
 
 ```bash
-git clone https://github.com/kasidit-wansudon/tasklet-agent.git
-cd tasklet-agent
-
-# Configure environment
-cp .env.example .env
-# Edit .env → set OPENAI_API_KEY, SLACK_BOT_TOKEN, etc.
-
-# Start everything
-docker-compose -f deploy/docker/docker-compose.yml up -d
+git clone https://github.com/kasidit-wansudon/runloop-agent.git
+cd runloop-agent
+make example   # reads a log file and writes examples/workspace/report.md
+make serve     # dashboard on http://127.0.0.1:8080
 ```
 
-Services:
+The two agents in `examples/agents` replay **written answers** instead of
+asking a model, so their text is always the same. The loop, the tools, the
+limits and the approvals are real. `ask-first` shows how a run waits until you
+allow a call.
 
-| Service | URL | Description |
-|---------|-----|-------------|
-| Agent API | http://localhost:8080 | REST API + WebSocket |
-| Webhook Listener | http://localhost:8081 | Inbound webhooks |
-| Dashboard | http://localhost:3000 | Real-time UI |
-| Prometheus | http://localhost:9091 | Metrics |
-| Grafana | http://localhost:3001 | Dashboards (admin/admin) |
+## With a model
 
----
+```bash
+export OPENAI_API_KEY=...  OPENAI_MODEL=<a model that can call tools>
+go build -o bin/runloop ./cmd/runloop
+./bin/runloop run examples/github-briefing.yaml \
+  "Which issues of golang/go about modules are new?"
+```
+
+Any server with the chat completions protocol works through `OPENAI_BASE_URL`,
+for example Ollama with `http://localhost:11434/v1`. All settings are in
+[.env.example](.env.example); the program reads the environment, so load the
+file with `set -a; . ./.env; set +a`.
+
+`runloop run` prints progress to stderr and only the answer to stdout. It ends
+with code 0 when there is an answer and 1 when there is none.
+
+## An agent
+
+```yaml
+name: GitHub briefing
+system_prompt: You prepare a morning briefing for an engineering team ...
+model: some-model            # default: OPENAI_MODEL
+tools: [github, slack]       # nothing else is offered to the model or accepted from it
+auto_approve: [slack]        # may act without asking
+allowed_hosts: []            # for the web tools; empty means every public host
+remember: 3                  # earlier answers the agent gets to see
+triggers:
+  - { type: cron, cron: "0 9 * * 1-5", timezone: Asia/Bangkok, input: Brief me. }
+  - { type: webhook, path: github-push, input: "Review this push: {{payload}}" }
+  - { type: event, event: deploy.completed }
+limits: { max_steps: 12, max_tokens: 60000, timeout_seconds: 300, tool_timeout_seconds: 30 }
+```
+
+`runloop validate file.yaml` finds mistakes; unknown names are errors.
+
+| Tool | What it does | Needs |
+|---|---|---|
+| `current_time` | date and time in a time zone | |
+| `list_files`, `read_file`, `write_file` | files in the workspace directory, nothing outside of it | `WORKSPACE` |
+| `http_request` | call an HTTP API | |
+| `read_page` | text of a web page, without running JavaScript | |
+| `github` | read repositories, issues, pull requests; search code; open issues; comment | `GITHUB_TOKEN` for writing, private repositories and code search |
+| `slack` | post a message | `SLACK_BOT_TOKEN` |
+| `send_email` | plain text mail | `SMTP_*` |
+| `send_webhook` | POST JSON, signed with `WEBHOOK_SECRET` | |
+
+There is no shell tool, on purpose. A new tool is one type with six methods,
+see `Connector` in [internal/connector/registry.go](internal/connector/registry.go).
+
+## What keeps an agent in check
+
+- **Limits:** steps, tokens, time for the run and for each tool, size of tool
+  results. A run also ends when the same call returns the same result three
+  times. Such a run is `stopped`, never `completed`.
+- **Approval:** a call that changes something (writing, posting, any HTTP
+  method except GET and HEAD) waits for a person unless the tool is in
+  `auto_approve`. After 24 hours without an answer it counts as refused.
+- **Network:** web tools cannot reach localhost, private networks or cloud
+  metadata addresses, also not through redirects or DNS.
+  `--allow-private-network` switches this off.
+- **Server:** listens on this computer only. Another address needs
+  `API_TOKEN`, and webhooks then need `WEBHOOK_SECRET` (the
+  `X-Hub-Signature-256` header that GitHub sends).
+
+What this does not solve: text from a web page or an issue can talk a model
+into something. Tools without side effects can still carry data out, for
+example in the address of a GET request. Give an agent only the tools it needs
+and set `allowed_hosts`.
 
 ## API
 
-### Create an Agent
+Send `Authorization: Bearer <API_TOKEN>` if a token is set, and
+`Content-Type: application/json` with every POST.
+
+| Request | |
+|---|---|
+| `GET /api/v1/agents`, `POST`, `GET /{id}`, `DELETE /{id}` | agents, same fields as in YAML |
+| `POST /api/v1/agents/{id}/run` with `{"input": "..."}` | returns a `run_id` at once |
+| `GET /api/v1/runs?agent=&limit=`, `GET /api/v1/runs/{id}` | runs; only the single run has its steps |
+| `POST /api/v1/runs/{id}/decision` with `{"request_id": "...", "approve": true}` | answer to the `pending` request of a run |
+| `POST /api/v1/runs/{id}/cancel` with `{}` | |
+| `POST /api/v1/events/{name}` with `{"payload": "..."}` | starts agents with this event trigger |
+| `POST /webhooks/{path}` | starts agents with this webhook trigger |
+| `GET /api/v1/stream` | server-sent events for every change |
+| `GET /api/v1/connectors`, `GET /metrics`, `GET /health` | tools, Prometheus, liveness |
+
+Agents made with the API and the last 500 runs are JSON files in `DATA_DIR`,
+readable only for the user of the server. They contain everything the tools
+returned.
+
+## Code
+
+```
+cmd/runloop          command line and server start
+internal/executor    the loop and its limits
+internal/llm         model interface, OpenAI protocol, scripted model
+internal/connector   tools
+internal/agent       agents, runs, queue, approvals
+internal/trigger     cron, webhooks, events
+internal/store       JSON files
+internal/api         HTTP API
+internal/web/static  built dashboard, part of the binary
+web                  dashboard source (TypeScript, no framework)
+```
 
 ```bash
-curl -X POST http://localhost:8080/api/v1/agents \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "Daily GitHub Standup",
-    "system_prompt": "You are an engineering assistant. Summarize GitHub issues clearly and concisely.",
-    "tools": ["github", "slack"],
-    "triggers": [
-      {
-        "type": "cron",
-        "cron": "0 9 * * 1-5",
-        "template": "Fetch open issues from kasidit-wansudon/tasklet-agent and post a priority summary to #standup"
-      }
-    ],
-    "max_steps": 8,
-    "model": "gpt-4o-mini"
-  }'
+make test    # go vet and all tests with the race detector, no network needed
+make lint    # golangci-lint
+make web     # test and rebuild the dashboard, needs Node 22.18 or newer
 ```
 
-### Trigger a Run Manually
+`docker compose up --build` starts the server with the examples; put an
+`API_TOKEN` into `.env` first. The workspace is empty there, so try
+`ask-first`. The container files were checked but not yet built.
 
-```bash
-curl -X POST http://localhost:8080/api/v1/agents/{agent_id}/run \
-  -H "Content-Type: application/json" \
-  -d '{"input": "Check if there are any critical bugs filed today"}'
+## Not there
 
-# Response: {"run_id": "abc123..."}
-```
-
-### Stream Real-time Events
-
-```javascript
-const ws = new WebSocket("ws://localhost:8080/ws");
-ws.onmessage = (e) => {
-  const event = JSON.parse(e.data);
-  // event.type: "run.created" | "run.started" | "run.step" | "run.completed" | "run.failed"
-  console.log(event);
-};
-```
-
-### Register a Webhook Trigger
-
-```bash
-# An agent can receive GitHub push events:
-# Configure GitHub webhook → http://your-server:8081/webhooks/github-push
-# The agent fires automatically on every push.
-```
-
----
-
-## Example Agents
-
-<details>
-<summary><b>Morning Briefing Agent</b> — fires at 9 AM, summarizes GitHub + posts to Slack</summary>
-
-```json
-{
-  "name": "Morning Engineering Briefing",
-  "system_prompt": "Summarize open GitHub issues by priority. Be concise. Format with bullet points.",
-  "tools": ["github", "slack"],
-  "triggers": [{"type": "cron", "cron": "0 9 * * 1-5"}],
-  "max_steps": 6
-}
-```
-</details>
-
-<details>
-<summary><b>Web Monitor Agent</b> — checks a URL every hour, alerts on change</summary>
-
-```json
-{
-  "name": "Uptime Monitor",
-  "system_prompt": "Check if the given URL is responsive. If status != 200, send a Slack alert immediately.",
-  "tools": ["http_request", "slack"],
-  "triggers": [{"type": "cron", "cron": "0 * * * *"}],
-  "max_steps": 4
-}
-```
-</details>
-
-<details>
-<summary><b>PR Review Agent</b> — triggered by GitHub webhook on every PR opened</summary>
-
-```json
-{
-  "name": "PR Reviewer",
-  "system_prompt": "Review pull requests for missing tests, undocumented exports, and breaking changes. Post feedback as a GitHub comment.",
-  "tools": ["github", "http_request"],
-  "triggers": [{"type": "webhook", "path": "/github-pr"}],
-  "max_steps": 10
-}
-```
-</details>
-
----
-
-## Project Structure
-
-```
-tasklet-agent/
-├── cmd/agent/              # Application entrypoint
-├── internal/
-│   ├── agent/              # Engine, CRUD, config
-│   │   ├── engine.go       # Core agent runtime + ReAct dispatch
-│   │   ├── crud.go         # Agent/run management
-│   │   └── config.go       # Environment config
-│   ├── trigger/            # Cron, webhook, event triggers
-│   │   └── manager.go
-│   ├── connector/          # Tool implementations
-│   │   ├── registry.go     # Connector registry + OpenAI tool format
-│   │   ├── http.go         # HTTP REST connector
-│   │   ├── browser.go      # Playwright browser automation
-│   │   ├── slack.go        # Slack messaging
-│   │   ├── github_connector.go  # GitHub API
-│   │   └── webhook.go      # Outbound webhooks
-│   ├── executor/           # LLM ReAct loop
-│   │   └── react.go
-│   ├── memory/             # Redis-backed agent memory
-│   │   └── store.go
-│   ├── api/                # HTTP + WebSocket server
-│   │   └── router.go
-│   └── metrics/            # Prometheus metrics
-│       └── prometheus.go
-├── frontend/               # React + TypeScript dashboard
-├── deploy/
-│   ├── docker/             # Docker Compose stack
-│   └── k8s/                # Kubernetes manifests
-├── Dockerfile
-├── .env.example
-└── README.md
-```
-
----
-
-## Tech Stack
-
-| Layer | Technology |
-|-------|-----------|
-| Agent Engine | Go 1.22 — zero framework, net/http |
-| LLM | OpenAI GPT-4o / GPT-4o-mini (function calling) |
-| Triggers | robfig/cron v3 + chi HTTP router |
-| Memory | Redis 7 (go-redis v9) |
-| Browser Automation | Playwright-Go |
-| Real-time | WebSocket (gorilla/websocket) |
-| Metrics | Prometheus + Grafana |
-| Frontend | React 18 + TypeScript + Tailwind CSS |
-| Infrastructure | Docker, Kubernetes, Helm |
-
----
-
-## Roadmap
-
-- [ ] Multi-LLM support (Anthropic Claude, local Ollama)
-- [ ] Agent chaining — output of one agent triggers another
-- [ ] Shared tool state across agent runs
-- [ ] Visual agent builder UI (drag-and-drop trigger/tool wiring)
-- [ ] Plugin system — add custom connectors via Go plugins
-- [ ] Distributed worker fleet with NATS JetStream
-
----
-
-## Author
-
-**Kasidit Wansudon (Oak)**
-- GitHub: [@kasidit-wansudon](https://github.com/kasidit-wansudon)
-- Email: kasidit.wans@gmail.com
+- One server process only; runs that were working when it stops are marked as
+  failed and do not continue.
+- One token for everybody, no users or roles.
+- No browser control, no plugins at runtime, no agents that start each other.
+- Tool calls of one step run one after the other.
+- No other model protocol than chat completions, and no streamed answers.
 
 ## License
 
-MIT License — see [LICENSE](LICENSE) for details.
+MIT, see [LICENSE](LICENSE). By [Kasidit Wansudon](https://github.com/kasidit-wansudon).

@@ -1,43 +1,26 @@
-.PHONY: build run test lint fmt docker-build docker-up clean
+.PHONY: build example serve test lint web clean
 
-# Build the agent binary
+# One binary, the dashboard is inside.
 build:
-	go build -ldflags="-w -s" -o bin/agent ./cmd/agent
+	go build -o bin/runloop ./cmd/runloop
 
-# Run locally (requires Redis + Postgres)
-run: build
-	./bin/agent
+# An agent that runs without an API key.
+example: build
+	./bin/runloop run --workspace examples/workspace examples/agents/log-triage.yaml "Check the log of last night"
 
-# Run all tests
+serve: build
+	./bin/runloop serve --agents examples/agents --workspace examples/workspace
+
 test:
-	go test -v -race ./...
+	go vet ./...
+	go test -race ./...
 
-# Run tests with coverage
-test-cover:
-	go test -coverprofile=coverage.out ./...
-	go tool cover -html=coverage.out -o coverage.html
-
-# Run linter
 lint:
 	golangci-lint run ./...
 
-# Format code
-fmt:
-	gofmt -w .
-	goimports -w .
+# Builds the dashboard into internal/web/static, needs Node 22.18 or newer.
+web:
+	cd web && npm ci && npm test && npm run build
 
-# Build Docker image
-docker-build:
-	docker build -t tasklet-agent:latest .
-
-# Start full stack with Docker Compose
-docker-up:
-	docker-compose -f deploy/docker/docker-compose.yml up -d
-
-# Stop Docker Compose stack
-docker-down:
-	docker-compose -f deploy/docker/docker-compose.yml down
-
-# Clean build artifacts
 clean:
-	rm -rf bin/ coverage.out coverage.html
+	rm -rf bin
