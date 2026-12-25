@@ -315,7 +315,11 @@ func (r *run) call(ctx context.Context, tc llm.ToolCall, begin func(Call)) (Call
 	if err := connector.Validate(tool.InputSchema(), input); err != nil {
 		return failed(tc, err.Error()), nil
 	}
-	if tool.SideEffect(input) && !contains(r.AutoApprove, tc.Name) {
+	effect, err := sideEffect(tool, input)
+	if err != nil {
+		return failed(tc, "not executed: "+err.Error()), nil
+	}
+	if effect && !contains(r.AutoApprove, tc.Name) {
 		approved, err := r.ask(ctx, tc)
 		if stop := r.expired(ctx); stop != nil {
 			return failed(tc, "not executed: "+stop.Error()), stop
@@ -358,6 +362,16 @@ func (r *run) call(ctx context.Context, tc llm.ToolCall, begin func(Call)) (Call
 		return call, stopf(StopRepeated, "%s returned the same result %d times", tc.Name, same.times)
 	}
 	return call, nil
+}
+
+// sideEffect asks the tool. A mistake in a tool must not end the server.
+func sideEffect(tool connector.Connector, input map[string]any) (yes bool, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("the tool crashed: %v", p)
+		}
+	}()
+	return tool.SideEffect(input), nil
 }
 
 // ask waits for a person. The waiting time does not count against the timeout.

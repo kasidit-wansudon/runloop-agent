@@ -333,6 +333,19 @@ func TestCrashOfAToolDoesNotEndTheProgram(t *testing.T) {
 	}
 }
 
+type careless struct{ tool }
+
+func (*careless) SideEffect(in map[string]any) bool { return in["mode"].(string) == "write" }
+
+func TestCrashInSideEffectIsOnlyAnErrorForTheModel(t *testing.T) {
+	bad := &careless{tool{id: "bad"}}
+	r := Run(context.Background(), script(ask("bad", "x"), llm.ScriptedTurn{Say: "{{last_result}}"}), connector.NewRegistry(bad), Params{Input: "go", Tools: []string{"bad"}, AutoApprove: []string{"bad"}})
+	wantStop(t, r, StopAnswer)
+	if !strings.Contains(r.Output, "not executed: the tool crashed") || bad.started != 0 {
+		t.Errorf("output = %q, started %d times", r.Output, bad.started)
+	}
+}
+
 func TestTooManyCallsInOneStep(t *testing.T) {
 	look := &tool{id: "look"}
 	var many llm.ScriptedTurn
