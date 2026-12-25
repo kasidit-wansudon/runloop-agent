@@ -3,60 +3,77 @@ package connector
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"time"
 )
 
-// WebhookConnector lets agents send outbound webhooks to external services.
-type WebhookConnector struct {
+// SendWebhook posts JSON to another system.
+type SendWebhook struct {
 	client *http.Client
+	secret string
 }
 
-func NewWebhookConnector() *WebhookConnector {
-	return &WebhookConnector{client: &http.Client{Timeout: 10 * time.Second}}
+// ID implements Connector.
+func (c *SendWebhook) ID() string { return "send_webhook" }
+
+// Description implements Connector.
+func (c *SendWebhook) Description() string {
+	return "Send a JSON object with POST to notify another system."
 }
 
-func (c *WebhookConnector) ID() string { return "send_webhook" }
-
-func (c *WebhookConnector) Description() string {
-	return "Send an outbound webhook POST request to notify an external system."
+// InputSchema implements Connector.
+func (c *SendWebhook) InputSchema() map[string]any {
+	return object([]string{"url", "payload"}, map[string]any{
+		"url":     property("string", "Address of the receiver"),
+		"payload": property("object", "JSON object to send"),
+	})
 }
 
-func (c *WebhookConnector) InputSchema() map[string]interface{} {
-	return map[string]interface{}{
-		"type": "object",
-		"properties": map[string]interface{}{
-			"url":     map[string]interface{}{"type": "string"},
-			"payload": map[string]interface{}{"type": "object", "description": "JSON payload to send"},
-			"secret":  map[string]interface{}{"type": "string", "description": "Optional HMAC secret for signature"},
-		},
-		"required": []string{"url", "payload"},
-	}
-}
+// SideEffect implements Connector.
+func (c *SendWebhook) SideEffect(map[string]any) bool { return true }
 
-func (c *WebhookConnector) Execute(ctx context.Context, input map[string]interface{}) (string, error) {
-	url, _ := input["url"].(string)
-	payload := input["payload"]
+// Ready implements Connector.
+func (c *SendWebhook) Ready() error { return nil }
 
-	body, err := json.Marshal(payload)
+// Execute implements Connector.
+func (c *SendWebhook) Execute(ctx context.Context, input map[string]any) (string, error) {
+	body, err := json.Marshal(input["payload"])
 	if err != nil {
-		return "", fmt.Errorf("marshal payload: %w", err)
+		return "", err
 	}
-
-	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, text(input, "url"), bytes.NewReader(body))
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Agent-Timestamp", fmt.Sprintf("%d", time.Now().Unix()))
-
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("send webhook: %w", err)
+	if c.secret != "" {
+		req.Header.Set(SignatureHeader, Sign(c.secret, body))
 	}
-	defer resp.Body.Close()
+	resp, _, err := send(c.client, req)
+	if err != nil {
+		return "", err
+	}
+	if resp.StatusCode >= 300 {
+		return "", fmt.Errorf("the receiver answered with status %d", resp.StatusCode)
+	}
+	return fmt.Sprintf("Delivered, status %d", resp.StatusCode), nil
+}
 
-	return fmt.Sprintf("Webhook sent to %s — status %d", url, resp.StatusCode), nil
+// SignatureHeader carries the signature of a webhook, in the form GitHub uses.
+const SignatureHeader = "X-Hub-Signature-256"
+
+// Sign returns the signature of a webhook body.
+func Sign(secret string, body []byte) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(body)
+	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+}
+
+// VerifySignature tells whether a webhook body was signed with the secret.
+func VerifySignature(secret string, body []byte, signature string) bool {
+	return hmac.Equal([]byte(Sign(secret, body)), []byte(signature))
 }

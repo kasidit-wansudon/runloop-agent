@@ -1,0 +1,15 @@
+{
+  "name": "runloop-dashboard",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && esbuild src/main.ts --bundle --minify --target=es2022 --outfile=../internal/web/static/app.js",
+    "test": "node --test 'test/*.test.ts'"
+  },
+  "engines": { "node": ">=22.18" },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.9.0"
+  }
+}

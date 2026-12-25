@@ -1,0 +1,46 @@
+# Reads a log file and writes a report.
+#
+# "script" takes the place of the model: the answers below are written by
+# hand and are always the same. Everything else is real: the tools run, the
+# limits count, the report is written. Remove "script" and set OPENAI_API_KEY
+# and OPENAI_MODEL to let a model do the thinking.
+name: Log triage
+description: Reads the log files of the workspace and writes a short report.
+system_prompt: |
+  You look after a small web shop. Read the log files in the workspace, find
+  what needs attention, and write a short report to report.md. Name the time
+  and the cause of each problem. Do not guess: if the log does not show the
+  cause, say so.
+tools: [list_files, read_file, write_file]
+auto_approve: [write_file]
+limits:
+  max_steps: 8
+  max_tokens: 20000
+  timeout_seconds: 120
+script:
+  - say: I will look at which files there are.
+    calls:
+      - tool: list_files
+        input: {}
+  - say: There is one log file. I will read it.
+    calls:
+      - tool: read_file
+        input: { path: shop.log }
+  - say: Two problems stand out. I will write them down.
+    calls:
+      - tool: write_file
+        input:
+          path: report.md
+          content: |
+            # Report on shop.log
+
+            1. 02:14 to 02:16: three payments failed because the payment
+               service did not answer within 10 seconds. It worked again at
+               02:17. The log does not show why the service was slow.
+            2. 03:00: the nightly backup failed, the disk is full. There is no
+               backup of this night. Free some space and run it again.
+  - say: |
+      Two problems, the report is in report.md ({{last_result}}).
+
+      1. Three payments failed between 02:14 and 02:16 because the payment service was too slow.
+      2. The backup of 03:00 failed because the disk is full.

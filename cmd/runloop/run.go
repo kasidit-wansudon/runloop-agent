@@ -1,0 +1,151 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/rs/zerolog"
+
+	"github.com/kasidit-wansudon/runloop-agent/internal/agent"
+)
+
+// run executes one agent. The progress goes to stderr and the answer to
+// stdout, so the answer can be piped into another program.
+func (a app) run(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("runloop run", flag.ContinueOnError)
+	fs.SetOutput(a.err)
+	workspace := fs.String("workspace", a.env("WORKSPACE"), "directory of the file tools")
+	model := fs.String("model", a.env("OPENAI_MODEL"), "model, when the agent does not name one")
+	yes := fs.Bool("yes", false, "approve every call with side effects")
+	asJSON := fs.Bool("json", false, "print the complete run as JSON")
+	private := fs.Bool("allow-private-network", a.env("ALLOW_PRIVATE_NETWORK") == "true", "let web tools reach private addresses")
+	fs.Usage = func() {
+		_, _ = fmt.Fprintln(a.err, "runloop run [flags] <agent.yaml> <task>")
+		fs.PrintDefaults()
+	}
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() < 2 {
+		fs.Usage()
+		return errUsage
+	}
+	definition, err := agent.ParseFile(fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	engine, err := agent.NewEngine(agent.Options{
+		Tools:        a.registry(*workspace, *private),
+		Model:        a.model(),
+		DefaultModel: *model,
+		Log:          a.logger(zerolog.WarnLevel),
+	})
+	if err != nil {
+		return err
+	}
+	definition, err = engine.CreateAgent(definition)
+	if err != nil {
+		return err
+	}
+
+	events, end := engine.Subscribe()
+	defer end()
+	run, err := engine.Dispatch(definition.ID, strings.Join(fs.Args()[1:], " "), "command line")
+	if err != nil {
+		return err
+	}
+	stopCancel := context.AfterFunc(ctx, func() { _ = engine.Cancel(run.ID) })
+	defer stopCancel()
+
+	answers := bufio.NewReader(a.in)
+	printed := 0
+	for ev := range events {
+		if run, err = engine.GetRun(run.ID); err != nil {
+			return err
+		}
+		for ; printed < len(run.Steps); printed++ {
+			a.printStep(run, printed)
+		}
+		if p := run.Pending; p != nil && ev.Type == "run.waiting" {
+			approve := *yes || a.ask(ctx, answers, fmt.Sprintf("%s wants to call %s %s", definition.Name, p.Tool, short(string(p.Input), 600)))
+			if err := engine.Decide(run.ID, p.ID, approve); err != nil && !errors.Is(err, agent.ErrNoRequest) {
+				return err
+			}
+		}
+		if run.Status.Finished() {
+			break
+		}
+	}
+
+	if *asJSON {
+		enc := json.NewEncoder(a.out)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(run); err != nil {
+			return err
+		}
+	} else if run.Status == agent.StatusCompleted {
+		if _, err := fmt.Fprintln(a.out, run.Output); err != nil {
+			return err
+		}
+	}
+	_, _ = fmt.Fprintf(a.err, "%s after %d steps, %d tokens, %s\n", run.Status, len(run.Steps), run.Usage.Total(),
+		run.EndedAt.Sub(run.CreatedAt).Round(time.Millisecond))
+	if run.Status != agent.StatusCompleted {
+		return fmt.Errorf("%s: %s", run.StopReason, run.Error)
+	}
+	return nil
+}
+
+func (a app) printStep(run agent.Run, i int) {
+	step := run.Steps[i]
+	if len(step.Calls) == 0 {
+		return // the answer, printed at the end
+	}
+	_, _ = fmt.Fprintf(a.err, "step %d  %s\n", step.Index, short(step.Thought, 200))
+	for _, c := range step.Calls {
+		mark := "->"
+		if c.Failed {
+			mark = "!!"
+		}
+		_, _ = fmt.Fprintf(a.err, "  %s %s\n  %s %s\n", c.Tool, short(string(c.Input), 200), mark, short(c.Output, 200))
+	}
+}
+
+// ask reads y or n. Everything else, also the end of the input, means no.
+func (a app) ask(ctx context.Context, in *bufio.Reader, question string) bool {
+	_, _ = fmt.Fprintf(a.err, "%s\nAllow it? [y/N] ", question)
+	line := make(chan string, 1)
+	go func() {
+		s, _ := in.ReadString('\n')
+		line <- s
+	}()
+	select {
+	case s := <-line:
+		s = strings.ToLower(strings.TrimSpace(s))
+		return s == "y" || s == "yes"
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// short returns one line of at most limit characters. Control characters are
+// replaced, because a tool result must not move the cursor of the terminal.
+func short(s string, limit int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	runes := []rune(s)
+	for i, r := range runes {
+		if r < ' ' || r >= 0x7f && r < 0xa0 {
+			runes[i] = '?'
+		}
+	}
+	if len(runes) > limit {
+		return string(runes[:limit]) + "..."
+	}
+	return string(runes)
+}

@@ -3,85 +3,67 @@ package connector
 import (
 	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
-	"time"
 )
 
-// HTTPConnector lets agents call any REST API endpoint.
-type HTTPConnector struct {
-	client *http.Client
+// HTTPRequest lets an agent call a REST API. It has no access to the keys of
+// the server.
+type HTTPRequest struct{ client *http.Client }
+
+// ID implements Connector.
+func (c *HTTPRequest) ID() string { return "http_request" }
+
+// Description implements Connector.
+func (c *HTTPRequest) Description() string {
+	return "Send an HTTP request to a public address and return status and body. Use read_page for web pages."
 }
 
-func NewHTTPConnector() *HTTPConnector {
-	return &HTTPConnector{
-		client: &http.Client{Timeout: 30 * time.Second},
-	}
-}
-
-func (c *HTTPConnector) ID() string { return "http_request" }
-
-func (c *HTTPConnector) Description() string {
-	return "Make an HTTP request to any URL. Use for REST APIs, webhooks, and web services."
-}
-
-func (c *HTTPConnector) InputSchema() map[string]interface{} {
-	return map[string]interface{}{
-		"type": "object",
-		"properties": map[string]interface{}{
-			"url":    map[string]interface{}{"type": "string", "description": "The URL to call"},
-			"method": map[string]interface{}{"type": "string", "enum": []string{"GET", "POST", "PUT", "PATCH", "DELETE"}, "default": "GET"},
-			"body":   map[string]interface{}{"type": "string", "description": "Request body (JSON string)"},
-			"headers": map[string]interface{}{
-				"type":                 "object",
-				"additionalProperties": map[string]interface{}{"type": "string"},
-				"description":          "Request headers",
-			},
+// InputSchema implements Connector.
+func (c *HTTPRequest) InputSchema() map[string]any {
+	return object([]string{"url"}, map[string]any{
+		"url": property("string", "Address to call"),
+		"method": map[string]any{
+			"type": "string", "enum": []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"}, "description": "Default is GET",
 		},
-		"required": []string{"url"},
-	}
+		"body":    property("string", "Request body, usually JSON"),
+		"headers": property("object", "Request headers, name to value"),
+	})
 }
 
-func (c *HTTPConnector) Execute(ctx context.Context, input map[string]interface{}) (string, error) {
-	url, _ := input["url"].(string)
-	method, _ := input["method"].(string)
-	body, _ := input["body"].(string)
+// SideEffect implements Connector: only GET and HEAD are free of effects.
+func (c *HTTPRequest) SideEffect(input map[string]any) bool {
+	m := method(input)
+	return m != http.MethodGet && m != http.MethodHead
+}
 
-	if method == "" {
-		method = "GET"
-	}
+// Ready implements Connector.
+func (c *HTTPRequest) Ready() error { return nil }
 
-	var bodyReader io.Reader
-	if body != "" {
-		bodyReader = strings.NewReader(body)
-	}
-
-	req, err := http.NewRequestWithContext(ctx, method, url, bodyReader)
+// Execute implements Connector.
+func (c *HTTPRequest) Execute(ctx context.Context, input map[string]any) (string, error) {
+	body := text(input, "body")
+	req, err := http.NewRequestWithContext(ctx, method(input), text(input, "url"), strings.NewReader(body))
 	if err != nil {
-		return "", fmt.Errorf("build request: %w", err)
-	}
-
-	// Set headers
-	if headers, ok := input["headers"].(map[string]interface{}); ok {
-		for k, v := range headers {
-			req.Header.Set(k, fmt.Sprintf("%v", v))
-		}
+		return "", err
 	}
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
-
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("execute request: %w", err)
+	headers, _ := input["headers"].(map[string]any)
+	for k, v := range headers {
+		req.Header.Set(k, fmt.Sprint(v))
 	}
-	defer resp.Body.Close()
-
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20)) // 1MB limit
+	resp, answer, err := send(c.client, req)
 	if err != nil {
-		return "", fmt.Errorf("read response: %w", err)
+		return "", err
 	}
+	return fmt.Sprintf("Status: %d\nContent-Type: %s\n\n%s", resp.StatusCode, resp.Header.Get("Content-Type"), answer), nil
+}
 
-	return fmt.Sprintf("Status: %d\nBody: %s", resp.StatusCode, string(respBody)), nil
+func method(input map[string]any) string {
+	if m := text(input, "method"); m != "" {
+		return m
+	}
+	return http.MethodGet
 }

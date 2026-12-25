@@ -4,74 +4,79 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
-	"os"
+	"time"
 )
 
-// SlackConnector lets agents send messages and read channels via Slack API.
-type SlackConnector struct {
+// Slack posts messages.
+type Slack struct {
 	token  string
+	base   string
 	client *http.Client
 }
 
-func NewSlackConnector() *SlackConnector {
-	return &SlackConnector{
-		token:  os.Getenv("SLACK_BOT_TOKEN"),
-		client: &http.Client{},
-	}
+// NewSlack needs a bot token with the scope chat:write.
+func NewSlack(token string) *Slack {
+	return &Slack{token: token, base: "https://slack.com/api", client: &http.Client{Timeout: 30 * time.Second}}
 }
 
-func (c *SlackConnector) ID() string { return "slack" }
+// ID implements Connector.
+func (c *Slack) ID() string { return "slack" }
 
-func (c *SlackConnector) Description() string {
-	return "Send a message to a Slack channel or DM a user. Use for notifications and team updates."
+// Description implements Connector.
+func (c *Slack) Description() string { return "Post a message to a Slack channel or to a person." }
+
+// InputSchema implements Connector.
+func (c *Slack) InputSchema() map[string]any {
+	return object([]string{"channel", "text"}, map[string]any{
+		"channel": property("string", "Channel such as #general, or the ID of a channel or person"),
+		"text":    property("string", "Message"),
+	})
 }
 
-func (c *SlackConnector) InputSchema() map[string]interface{} {
-	return map[string]interface{}{
-		"type": "object",
-		"properties": map[string]interface{}{
-			"channel": map[string]interface{}{"type": "string", "description": "Channel name or user ID (e.g. #general or @username)"},
-			"text":    map[string]interface{}{"type": "string", "description": "Message text to send"},
-			"blocks":  map[string]interface{}{"type": "array", "description": "Optional Slack block kit payload"},
-		},
-		"required": []string{"channel", "text"},
+// SideEffect implements Connector.
+func (c *Slack) SideEffect(map[string]any) bool { return true }
+
+// Ready implements Connector.
+func (c *Slack) Ready() error {
+	if c.token == "" {
+		return errors.New("SLACK_BOT_TOKEN is not set")
 	}
+	return nil
 }
 
-func (c *SlackConnector) Execute(ctx context.Context, input map[string]interface{}) (string, error) {
-	channel, _ := input["channel"].(string)
-	text, _ := input["text"].(string)
-
-	payload := map[string]interface{}{
-		"channel": channel,
-		"text":    text,
+// Execute implements Connector.
+func (c *Slack) Execute(ctx context.Context, input map[string]any) (string, error) {
+	if err := c.Ready(); err != nil {
+		return "", err
 	}
-	if blocks, ok := input["blocks"]; ok {
-		payload["blocks"] = blocks
-	}
-
-	body, _ := json.Marshal(payload)
-	req, err := http.NewRequestWithContext(ctx, "POST", "https://slack.com/api/chat.postMessage", bytes.NewReader(body))
+	body, err := json.Marshal(map[string]string{"channel": text(input, "channel"), "text": text(input, "text")})
 	if err != nil {
-		return "", fmt.Errorf("build request: %w", err)
+		return "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/chat.postMessage", bytes.NewReader(body))
+	if err != nil {
+		return "", err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
-	req.Header.Set("Content-Type", "application/json")
-
+	req.Header.Set("Content-Type", "application/json; charset=utf-8")
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("slack api: %w", err)
+		return "", err
 	}
-	defer resp.Body.Close()
-
-	var result map[string]interface{}
-	json.NewDecoder(resp.Body).Decode(&result)
-
-	if ok, _ := result["ok"].(bool); !ok {
-		return "", fmt.Errorf("slack error: %v", result["error"])
+	defer func() { _ = resp.Body.Close() }()
+	var result struct {
+		OK    bool   `json:"ok"`
+		Error string `json:"error"`
 	}
-
-	return fmt.Sprintf("Message sent to %s", channel), nil
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(&result); err != nil {
+		return "", fmt.Errorf("slack answered with status %d", resp.StatusCode)
+	}
+	if !result.OK {
+		return "", fmt.Errorf("slack: %s", result.Error)
+	}
+	return "Message sent to " + text(input, "channel"), nil
 }

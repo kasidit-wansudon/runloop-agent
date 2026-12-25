@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Runloop</title>
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="style.css" />
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <div class="bar">
+      <a class="brand" href="#/"><img src="icon.svg" alt="" width="24" height="24" />Runloop</a>
+      <span id="connection" role="status">Connecting</span>
+    </div>
+    <div class="columns">
+      <nav aria-label="Agents and runs">
+        <h2>Agents</h2>
+        <ul id="agents"></ul>
+        <h2>Runs</h2>
+        <ul id="runs"></ul>
+      </nav>
+      <main id="detail"></main>
+    </div>
+    <noscript>The dashboard needs JavaScript. The API works without it.</noscript>
+  </body>
+</html>

@@ -1,10 +1,14 @@
 .env
-bin/
-*.exe
+/bin/
+/data/
+/workspace/
+/examples/workspace/report.md
+/examples/workspace/notes.md
+coverage.*
 *.test
-vendor/
-node_modules/
-dist/
-.DS_Store
 *.log
-/tmp/
+!/examples/workspace/shop.log
+node_modules/
+.DS_Store
+# This lock file belongs into the repository.
+!package-lock.json

@@ -1,0 +1,18 @@
+# Needs a model: set OPENAI_API_KEY (or OPENAI_BASE_URL) and OPENAI_MODEL.
+# Reading public repositories needs no GITHUB_TOKEN.
+name: GitHub briefing
+description: Summarises the open issues of a repository every weekday.
+system_prompt: |
+  You prepare a morning briefing for an engineering team. Read the open issues
+  of the repository you are given, open the ones that sound urgent, and answer
+  with at most ten lines, the most important first, with issue numbers.
+tools: [github]
+remember: 3
+triggers:
+  - type: cron
+    cron: "0 9 * * 1-5"
+    timezone: Asia/Bangkok
+    input: Brief me on the open issues of kasidit-wansudon/runloop-agent.
+limits:
+  max_steps: 12
+  max_tokens: 60000

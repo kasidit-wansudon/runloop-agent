@@ -1,0 +1,9 @@
+02:10:04 INFO  order 1041 paid
+02:14:22 ERROR order 1042 payment failed: payment service timeout after 10s
+02:15:09 ERROR order 1043 payment failed: payment service timeout after 10s
+02:16:31 ERROR order 1044 payment failed: payment service timeout after 10s
+02:17:48 INFO  order 1045 paid
+02:41:13 WARN  search took 1840 ms
+03:00:01 INFO  backup started
+03:00:07 ERROR backup failed: no space left on device
+03:22:50 INFO  order 1046 paid

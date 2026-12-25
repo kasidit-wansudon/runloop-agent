@@ -1,0 +1,22 @@
+# Shows an approval: write_file changes something and is not listed in
+# auto_approve, so the run waits until a person allows or refuses the call.
+# Like log-triage, this example replays written answers and needs no key.
+name: Ask first
+description: Wants to change a file and waits for your approval.
+system_prompt: You keep the notes of the team up to date.
+tools: [current_time, write_file]
+limits:
+  max_steps: 5
+script:
+  - say: I need the date for the note.
+    calls:
+      - tool: current_time
+        input: { timezone: Asia/Bangkok }
+  - say: I will add the note.
+    calls:
+      - tool: write_file
+        input:
+          path: notes.md
+          content: |
+            Written on {{last_result}}: the disk of the backup server is full.
+  - say: "Result of the last call: {{last_result}}"
