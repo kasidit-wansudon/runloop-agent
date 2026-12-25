@@ -44,6 +44,7 @@ type Options struct {
 
 	MaxConcurrent   int           // runs that work at the same time, default 4
 	MaxQueued       int           // runs that wait for their turn, default 100
+	MaxWaiting      int           // runs of one agent that wait for an approval, default 100
 	KeepRuns        int           // finished runs that are kept, default 500
 	ApprovalTimeout time.Duration // after that an unanswered request counts as refused, default 24h
 }
@@ -86,6 +87,9 @@ func NewEngine(opts Options) (*Engine, error) {
 	}
 	if opts.MaxQueued <= 0 {
 		opts.MaxQueued = 100
+	}
+	if opts.MaxWaiting <= 0 {
+		opts.MaxWaiting = 100
 	}
 	if opts.KeepRuns <= 0 {
 		opts.KeepRuns = 500
@@ -310,6 +314,7 @@ func (e *Engine) Dispatch(agentID, input, source string) (Run, error) {
 	}
 	e.mu.Lock()
 	d, ok := e.agents[agentID]
+	active, waiting := e.count(agentID)
 	switch {
 	case e.closed:
 		e.mu.Unlock()
@@ -317,9 +322,12 @@ func (e *Engine) Dispatch(agentID, input, source string) (Run, error) {
 	case !ok:
 		e.mu.Unlock()
 		return Run{}, fmt.Errorf("agent %q: %w", agentID, ErrNotFound)
-	case len(e.live) >= e.opts.MaxConcurrent+e.opts.MaxQueued:
+	case active >= e.opts.MaxConcurrent+e.opts.MaxQueued:
 		e.mu.Unlock()
 		return Run{}, ErrQueueFull
+	case waiting >= e.opts.MaxWaiting:
+		e.mu.Unlock()
+		return Run{}, fmt.Errorf("%w: %d runs of this agent need an approval first", ErrQueueFull, waiting)
 	}
 	run := &Run{
 		ID:        uuid.NewString(),
@@ -346,6 +354,21 @@ func (e *Engine) Dispatch(agentID, input, source string) (Run, error) {
 		e.execute(ctx, d, run, l)
 	}()
 	return first, nil
+}
+
+// count returns how many runs of all agents work or wait for their turn, and
+// how many runs of this agent wait for a person. They have separate limits,
+// so that forgotten requests do not block other agents. Engine.mu is held.
+func (e *Engine) count(agentID string) (active, waiting int) {
+	for id := range e.live {
+		switch r := e.runs[id]; {
+		case r.Status != StatusWaiting:
+			active++
+		case r.AgentID == agentID:
+			waiting++
+		}
+	}
+	return active, waiting
 }
 
 // update changes a run and tells everybody. Only the goroutine of the run
@@ -493,13 +516,23 @@ func (e *Engine) waitForPerson(ctx context.Context, run *Run, l *live, a executo
 	case <-ctx.Done():
 		return false, context.Cause(ctx)
 	}
+	// The request is closed before the run waits for a slot, which can take
+	// long: nobody shall see or answer it any more.
+	e.update(run, "", func(r *Run) {
+		l.request = nil
+		r.Status, r.Pending = StatusQueued, nil
+	})
+	if err != nil {
+		select {
+		case approved = <-req.answer: // it came in the last moment
+			err = nil
+		default:
+		}
+	}
 	if !e.takeSlot(ctx, l) {
 		return false, context.Cause(ctx)
 	}
-	e.update(run, "", func(r *Run) {
-		l.request = nil
-		r.Status, r.Pending = StatusRunning, nil
-	})
+	e.update(run, "", func(r *Run) { r.Status = StatusRunning })
 	return approved, err
 }
 
@@ -508,7 +541,8 @@ func (e *Engine) waitForPerson(ctx context.Context, run *Run, l *live, a executo
 func (e *Engine) Decide(runID, requestID string, approve bool) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if _, ok := e.runs[runID]; !ok {
+	run, ok := e.runs[runID]
+	if !ok {
 		return fmt.Errorf("run %q: %w", runID, ErrNotFound)
 	}
 	l := e.live[runID]
@@ -517,6 +551,7 @@ func (e *Engine) Decide(runID, requestID string, approve bool) error {
 	}
 	l.request.answer <- approve // has room for one answer
 	l.request = nil
+	run.Status, run.Pending = StatusQueued, nil // the goroutine of the run saves it
 	return nil
 }
 

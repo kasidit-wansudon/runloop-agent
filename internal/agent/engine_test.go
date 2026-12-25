@@ -186,6 +186,64 @@ func TestApproval(t *testing.T) {
 	}
 }
 
+func TestOpenRequestsDoNotBlockOtherAgents(t *testing.T) {
+	e := newEngine(t, Options{MaxConcurrent: 1, MaxQueued: 1, MaxWaiting: 3})
+	create(t, e, Definition{ID: "writer", Tools: []string{"write_file"}, Script: write})
+	create(t, e, Definition{ID: "clock", Tools: []string{"current_time"}, Script: say})
+	var waiting string
+	for i := 0; i < 3; i++ {
+		waiting = dispatch(t, e, "writer")
+		until(t, "request", hasStatus(e, waiting, StatusWaiting))
+	}
+	if run := wait(t, e, dispatch(t, e, "clock")); run.Status != StatusCompleted {
+		t.Errorf("run = %+v", run)
+	}
+	// The agent itself has a limit, or its open runs would fill the memory.
+	if _, err := e.Dispatch("writer", "go", ""); !errors.Is(err, ErrQueueFull) || !strings.Contains(err.Error(), "need an approval") {
+		t.Errorf("fourth run: %v", err)
+	}
+	if err := e.Cancel(waiting); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, e, waiting)
+	dispatch(t, e, "writer")
+}
+
+// The answer to a request counts at once, also when all slots are taken.
+func TestDecisionWhileAllSlotsAreTaken(t *testing.T) {
+	for name, limit := range map[string]time.Duration{"answered": time.Hour, "expired": 500 * time.Millisecond} {
+		t.Run(name, func(t *testing.T) {
+			open := make(chan struct{})
+			e := newEngine(t, Options{Model: blocked(open), MaxConcurrent: 1, ApprovalTimeout: limit})
+			create(t, e, Definition{ID: "slow"})
+			create(t, e, Definition{ID: "writer", Tools: []string{"write_file"}, Script: write})
+			id := dispatch(t, e, "writer")
+			until(t, "request", hasStatus(e, id, StatusWaiting))
+			run, _ := e.GetRun(id)
+			request := run.Pending.ID
+			until(t, "other run", hasStatus(e, dispatch(t, e, "slow"), StatusRunning))
+			if limit == time.Hour {
+				if err := e.Decide(id, request, true); err != nil {
+					t.Fatal(err)
+				}
+				if run, _ = e.GetRun(id); run.Status != StatusQueued || run.Pending != nil {
+					t.Errorf("after the answer: %s, %+v", run.Status, run.Pending)
+				}
+			} else {
+				until(t, "end of the request", hasStatus(e, id, StatusQueued))
+			}
+			if err := e.Decide(id, request, true); !errors.Is(err, ErrNoRequest) {
+				t.Errorf("second answer: %v", err)
+			}
+			close(open)
+			until(t, "next step", func() bool { r, _ := e.GetRun(id); return len(r.Steps) > 0 })
+			if run, _ = e.GetRun(id); run.Steps[0].Calls[0].Failed != (name == "expired") {
+				t.Errorf("call = %+v", run.Steps[0].Calls[0])
+			}
+		})
+	}
+}
+
 func TestApprovalTimeout(t *testing.T) {
 	e := newEngine(t, Options{ApprovalTimeout: 10 * time.Millisecond})
 	create(t, e, Definition{ID: "writer", Tools: []string{"write_file"}, Script: write})
