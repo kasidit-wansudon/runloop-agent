@@ -119,16 +119,20 @@ func TestExitCodes(t *testing.T) {
 		code int
 		says string
 	}{
-		"no command":      {nil, 2, "runloop run"},
-		"unknown command": {[]string{"fly"}, 2, "unknown command"},
-		"help":            {[]string{"run", "-h"}, 0, "workspace"},
-		"unknown flag":    {[]string{"run", "--fly"}, 2, "fly"},
-		"no task":         {[]string{"run", "x.yaml"}, 2, "<task>"},
-		"no file":         {[]string{"run", "x.yaml", "go"}, 1, "x.yaml"},
-		"no key":          {[]string{"run", "--model", "m", "../../examples/github-briefing.yaml", "go"}, 1, "OPENAI_API_KEY is not set"},
-		"no workspace":    {[]string{"run", "../../examples/agents/log-triage.yaml", "go"}, 1, "no workspace"},
-		"valid file":      {[]string{"validate", "../../examples/github-briefing.yaml"}, 0, ""},
-		"open to others":  {[]string{"serve", "--addr", ":0"}, 1, "set API_TOKEN first"},
+		"no command":       {nil, 2, "runloop run"},
+		"unknown command":  {[]string{"fly"}, 2, "unknown command"},
+		"help":             {[]string{"run", "-h"}, 0, "workspace"},
+		"unknown flag":     {[]string{"run", "--fly"}, 2, "fly"},
+		"no task":          {[]string{"run", "x.yaml"}, 2, "<task>"},
+		"no file":          {[]string{"run", "x.yaml", "go"}, 1, "x.yaml"},
+		"no key":           {[]string{"run", "--model", "m", "../../examples/github-briefing.yaml", "go"}, 1, "OPENAI_API_KEY is not set"},
+		"no workspace":     {[]string{"run", "../../examples/agents/log-triage.yaml", "go"}, 1, "no workspace"},
+		"valid file":       {[]string{"validate", "../../examples/github-briefing.yaml"}, 0, ""},
+		"flag in the task": {[]string{"run", "../../examples/agents/ask-first.yaml", "do it", "--yes"}, 2, "--yes must stand before"},
+		"flag with value":  {[]string{"run", "../../examples/agents/ask-first.yaml", "-workspace=x", "do"}, 2, "must stand before"},
+		"flag in quotes":   {[]string{"run", "--workspace", t.TempDir(), "../../examples/agents/ask-first.yaml", "--yes or no?", "-"}, 0, "completed"},
+		"serve a word":     {[]string{"serve", "examples/agents", "--addr", ":0"}, 2, "takes only flags"},
+		"open to others":   {[]string{"serve", "--addr", ":0"}, 1, "set API_TOKEN first"},
 	} {
 		if code, _, stderr := call(t, nil, "", c.args...); code != c.code || !strings.Contains(stderr, c.says) {
 			t.Errorf("%s: code %d, %s", name, code, stderr)
@@ -139,6 +143,31 @@ func TestExitCodes(t *testing.T) {
 func TestShortCannotMoveTheCursor(t *testing.T) {
 	if got := short("a\x1b[2Jb\nc", 10); got != "a?[2Jb c" {
 		t.Errorf("short = %q", got)
+	}
+}
+
+// Somebody starts the same command twice.
+func TestSecondServerLeavesTheRunsAlone(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	data := t.TempDir()
+	record := filepath.Join(data, "runs", "r1.json")
+	const working = `{"id":"r1","agent_id":"a","status":"running"}`
+	if err := os.Mkdir(filepath.Dir(record), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(record, []byte(working), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, _, stderr := call(t, nil, "", "serve", "--addr", l.Addr().String(), "--data", data, "--workspace", t.TempDir())
+	if code != 1 || !strings.Contains(stderr, "in use") {
+		t.Errorf("code %d, %s", code, stderr)
+	}
+	if got, err := os.ReadFile(record); err != nil || string(got) != working {
+		t.Errorf("record = %s, %v", got, err)
 	}
 }
 

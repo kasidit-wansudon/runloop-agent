@@ -33,6 +33,11 @@ func (a app) serve(ctx context.Context, args []string) error {
 		return err
 	}
 
+	if fs.NArg() > 0 {
+		_, _ = fmt.Fprintf(a.err, "serve takes only flags, but got %q; the directory of the agents belongs behind --agents\n", fs.Arg(0))
+		return errUsage
+	}
+
 	token := a.env("API_TOKEN")
 	host, _, err := net.SplitHostPort(*addr)
 	if err != nil {
@@ -41,6 +46,14 @@ func (a app) serve(ctx context.Context, args []string) error {
 	if token == "" && !api.IsLoopback(host) {
 		return fmt.Errorf("%s can be reached from other computers: set API_TOKEN first", *addr)
 	}
+
+	// First of all: when another server has this address, it also uses these
+	// records, and loading them marks its runs as failed.
+	listener, err := net.Listen("tcp", *addr)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = listener.Close() }() // for the errors below, the server closes it as well
 
 	log := a.logger(zerolog.InfoLevel)
 	if err := os.MkdirAll(*workspace, 0o755); err != nil {
@@ -71,10 +84,6 @@ func (a app) serve(ctx context.Context, args []string) error {
 		}
 	}
 
-	listener, err := net.Listen("tcp", *addr)
-	if err != nil {
-		return err
-	}
 	server := &http.Server{
 		Handler: api.NewRouter(api.Config{
 			Engine: engine, Tools: tools, Metrics: numbers, Log: log,

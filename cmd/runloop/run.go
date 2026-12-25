@@ -38,6 +38,13 @@ func (a app) run(ctx context.Context, args []string) error {
 		fs.Usage()
 		return errUsage
 	}
+	for _, word := range fs.Args()[1:] {
+		name, _, _ := strings.Cut(strings.TrimLeft(word, "-"), "=")
+		if strings.HasPrefix(word, "-") && fs.Lookup(name) != nil {
+			_, _ = fmt.Fprintf(a.err, "%s must stand before the agent file; if it belongs to the task, put the task in quotes\n", word)
+			return errUsage
+		}
+	}
 	definition, err := agent.ParseFile(fs.Arg(0))
 	if err != nil {
 		return err
